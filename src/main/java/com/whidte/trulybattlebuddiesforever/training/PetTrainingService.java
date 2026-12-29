@@ -74,6 +74,10 @@ public final class PetTrainingService {
         if (PetStatCapService.isEntityBlacklisted(live, snapshot)) {
             return new ActionResult(false, "tbbf.msg.entity_blacklisted", readCurrentData(live, snapshot));
         }
+        if (PetStatCapService.requiresExistingAttribute(attrCfg)
+                && !PetStatCapService.hasAttribute(live, snapshot, attrStr)) {
+            return new ActionResult(false, "tbbf.msg.invalid", readCurrentData(live, snapshot));
+        }
 
         // Make sure player high-water marks include this pet and the owner's current total stats
         PetStatCapService.recordPetBaseStats(server, ownerUuid, live, snapshot);

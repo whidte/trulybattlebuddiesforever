@@ -54,6 +54,47 @@ public final class PetStatCapService {
         return typeId != null && TraitConfigManager.get().isEntityBlacklisted(typeId);
     }
 
+    public static boolean requiresExistingAttribute(@Nullable TraitConfig.TrainableAttributeConfig cfg) {
+        return cfg != null && (cfg.require_existing_attribute || "minecraft:generic.flying_speed".equals(cfg.attribute));
+    }
+
+    public static boolean hasAttribute(@Nullable LivingEntity live, @Nullable CompoundTag snapshot, String attrId) {
+        if (attrId == null || attrId.isEmpty()) return false;
+        if (live != null) {
+            Holder<Attribute> holder = resolveAttribute(attrId);
+            return holder != null && live.getAttributes().hasAttribute(holder);
+        }
+        if (snapshot != null) {
+            Double nbtBase = readRawBaseFromNbt(snapshot, attrId);
+            if (nbtBase != null && nbtBase > 0.0) return true;
+            String typeStr = snapshot.getString("EntityType");
+            if (typeStr.isEmpty()) typeStr = snapshot.getString("id");
+            ResourceLocation typeId = ResourceLocation.tryParse(typeStr);
+            if (typeId != null) {
+                EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getOptional(typeId).orElse(null);
+                if (type != null) {
+                    return hasDefaultAttribute(type, attrId);
+                }
+            }
+            return nbtBase != null;
+        }
+        return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasDefaultAttribute(EntityType<?> type, String attrId) {
+        Holder<Attribute> holder = resolveAttribute(attrId);
+        if (holder == null) return false;
+        try {
+            if (DefaultAttributes.hasSupplier((EntityType<? extends LivingEntity>) type)) {
+                var supplier = DefaultAttributes.getSupplier((EntityType<? extends LivingEntity>) type);
+                return supplier.hasAttribute(holder);
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public static double readRawBase(@Nullable LivingEntity live, @Nullable CompoundTag snapshot, String attrId) {
         if (live != null) {
             Holder<Attribute> holder = resolveAttribute(attrId);
@@ -130,6 +171,7 @@ public final class PetStatCapService {
         boolean changed = false;
         for (TraitConfig.TrainableAttributeConfig attr : config.attribute_training.trainable_attributes) {
             if (!"player_highest_base".equalsIgnoreCase(attr.cap_source)) continue;
+            if (requiresExistingAttribute(attr) && !hasAttribute(live, snapshot, attr.attribute)) continue;
             double rawBase = readRawBase(live, snapshot, attr.attribute);
             if (saved.recordBaseStat(ownerUuid, attr.attribute, rawBase)) {
                 changed = true;
