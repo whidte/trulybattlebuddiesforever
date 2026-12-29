@@ -1,6 +1,8 @@
 package com.whidte.trulybattlebuddiesforever;
 
+import com.google.gson.JsonObject;
 import com.whidte.trulybattlebuddiesforever.config.TraitConfig;
+import com.whidte.trulybattlebuddiesforever.config.TraitConfigManager;
 import com.whidte.trulybattlebuddiesforever.data.PetTraitData;
 import com.whidte.trulybattlebuddiesforever.training.ExactXpUtil;
 import com.whidte.trulybattlebuddiesforever.training.TraitMath;
@@ -57,6 +59,38 @@ public final class TrainingFormulaSmokeTest {
         // 5. High-base pet blocked at cap (0 weight)
         var strongBlocked = TraitMath.computeTrainingStep(cfg, hpAttr, 120.0, 0.0, 0, 80.0);
         require(!strongBlocked.allowed(), "Strong pet above cap must be blocked");
+
+        // 6. Flying speed default config, cap, weight, and v1->v2 migration
+        var flyAttr = find(cfg, "minecraft:generic.flying_speed");
+        require(flyAttr.require_existing_attribute, "flying_speed must require existing attribute");
+        require(Math.abs(flyAttr.step - 0.01) < 1e-9, "flying_speed step must be 0.01");
+        require(flyAttr.xp_base_cost == 80 && flyAttr.xp_cost_increment == 80, "flying_speed xp cost must be 80 + 80n");
+        require(Math.abs(flyAttr.min_cap_floor - 0.48) < 1e-6, "flying_speed floor must be 0.48");
+        require(Math.abs(TraitMath.effectiveCap(cfg, flyAttr, 0.40) - 0.48) < 1e-6, "Parrot 0.40 -> floor 0.48");
+        require(Math.abs(TraitMath.effectiveCap(cfg, flyAttr, 0.60) - 0.48) < 1e-6, "Bee 0.60 * 0.8 = 0.48");
+        require(Math.abs(TraitMath.effectiveCap(cfg, flyAttr, 0.80) - 0.64) < 1e-6, "Modded 0.80 * 0.8 = 0.64");
+
+        PetTraitData flyData = new PetTraitData();
+        flyData.trainedSteps.put("minecraft:generic.flying_speed", 1);
+        require(flyData.getCategoryWeight("special", cfg) == 10, "1 flying_speed step -> 10 special");
+        flyData.trainedSteps.put("minecraft:generic.flying_speed", 2);
+        require(flyData.getCategoryWeight("special", cfg) == 20, "2 flying_speed steps -> 20 special");
+        flyData.trainedSteps.put("minecraft:generic.flying_speed", 3);
+        require(flyData.getCategoryWeight("special", cfg) == 20, "3 flying_speed steps -> clamped at 20 special");
+
+        String legacyJson = "{\"attribute_training\":{\"trainable_attributes\":[{\"attribute\":\"minecraft:generic.max_health\",\"step\":2.0}]}}";
+        JsonObject legacyObj = TraitConfigManager.GSON.fromJson(legacyJson, JsonObject.class);
+        TraitConfig legacyLoaded = TraitConfigManager.fromJson(legacyJson);
+        require(TraitConfigManager.migrateIfNeeded(legacyObj, legacyLoaded), "v1 JSON must migrate to v2");
+        require(legacyLoaded.config_version == TraitConfig.CURRENT_CONFIG_VERSION, "Migrated config_version must be 2");
+        var migratedFly = find(legacyLoaded, "minecraft:generic.flying_speed");
+        require(migratedFly.require_existing_attribute, "Migrated flying_speed must require existing attribute");
+
+        String v2NoFlyJson = "{\"config_version\":2,\"attribute_training\":{\"trainable_attributes\":[{\"attribute\":\"minecraft:generic.max_health\",\"step\":2.0}]}}";
+        JsonObject v2Obj = TraitConfigManager.GSON.fromJson(v2NoFlyJson, JsonObject.class);
+        TraitConfig v2Loaded = TraitConfigManager.fromJson(v2NoFlyJson);
+        require(!TraitConfigManager.migrateIfNeeded(v2Obj, v2Loaded), "v2 JSON must not re-migrate");
+        require(v2Loaded.attribute_training.trainable_attributes.size() == 1, "v2 JSON omitting flying_speed must not re-add it");
 
         System.out.println("TrainingFormulaSmokeTest: passed");
     }

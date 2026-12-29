@@ -10,6 +10,8 @@ import java.util.Map;
  * No vanilla/rpg mode split; artificial caps removed while preserving core progression and physics safety bounds.
  */
 public final class TraitConfig {
+    public static final int CURRENT_CONFIG_VERSION = 2;
+    public int config_version = CURRENT_CONFIG_VERSION;
     public SystemConfig system = new SystemConfig();
     public AttributeTrainingConfig attribute_training = new AttributeTrainingConfig();
     public AbsorptionShieldConfig absorption_shield = new AbsorptionShieldConfig();
@@ -71,6 +73,9 @@ public final class TraitConfig {
             list.add(new TrainableAttributeConfig(
                     "minecraft:generic.movement_speed", 0.01, 80, 80, 1000,
                     Map.of("special", 10), "player_highest_base", 0.38, 0.0));
+            list.add(new TrainableAttributeConfig(
+                    "minecraft:generic.flying_speed", 0.01, 80, 80, 1000,
+                    Map.of("special", 10), "player_highest_base", 0.48, 0.0, true));
             return list;
         }
     }
@@ -122,12 +127,21 @@ public final class TraitConfig {
         public String cap_source = "player_highest_base"; // "player_highest_base" | "player_highest_total" | "absolute_ceiling"
         public double min_cap_floor = 0.0;
         public double absolute_ceiling = 0.0;
+        public boolean require_existing_attribute = false;
 
         public TrainableAttributeConfig() {}
 
         public TrainableAttributeConfig(String attribute, double step, int xpBaseCost, int xpCostIncrement,
                                         int maxXpPerStep, Map<String, Integer> categoryWeights,
                                         String capSource, double minCapFloor, double absoluteCeiling) {
+            this(attribute, step, xpBaseCost, xpCostIncrement, maxXpPerStep, categoryWeights,
+                    capSource, minCapFloor, absoluteCeiling, false);
+        }
+
+        public TrainableAttributeConfig(String attribute, double step, int xpBaseCost, int xpCostIncrement,
+                                        int maxXpPerStep, Map<String, Integer> categoryWeights,
+                                        String capSource, double minCapFloor, double absoluteCeiling,
+                                        boolean requireExistingAttribute) {
             this.attribute = attribute;
             this.step = step;
             this.xp_base_cost = xpBaseCost;
@@ -137,6 +151,7 @@ public final class TraitConfig {
             this.cap_source = capSource;
             this.min_cap_floor = minCapFloor;
             this.absolute_ceiling = absoluteCeiling;
+            this.require_existing_attribute = requireExistingAttribute;
         }
 
         public int fullStepXp(int stepNumber) {

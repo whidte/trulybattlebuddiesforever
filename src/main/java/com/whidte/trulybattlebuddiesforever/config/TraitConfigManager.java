@@ -60,7 +60,11 @@ public final class TraitConfigManager {
                 return current;
             }
             try (Reader reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
-                TraitConfig loaded = sanitize(GSON.fromJson(reader, TraitConfig.class));
+                JsonObject rawObj = GSON.fromJson(reader, JsonObject.class);
+                TraitConfig loaded = sanitize(GSON.fromJson(rawObj, TraitConfig.class));
+                if (migrateIfNeeded(rawObj, loaded)) {
+                    writeFile(configPath, loaded);
+                }
                 baseConfig = loaded;
                 current = loaded;
             }
@@ -68,6 +72,34 @@ public final class TraitConfigManager {
             LOGGER.error("Failed to load {}: {}", configPath, e.getMessage());
         }
         return current;
+    }
+
+    public static boolean migrateIfNeeded(@Nullable JsonObject rawObj, TraitConfig loaded) {
+        if (loaded == null) return false;
+        int version = (rawObj != null && rawObj.has("config_version") && rawObj.get("config_version").isJsonPrimitive())
+                ? rawObj.get("config_version").getAsInt()
+                : 1;
+        if (version >= TraitConfig.CURRENT_CONFIG_VERSION) {
+            return false;
+        }
+        boolean hasFlying = false;
+        for (TraitConfig.TrainableAttributeConfig a : loaded.attribute_training.trainable_attributes) {
+            if (a != null && "minecraft:generic.flying_speed".equals(a.attribute)) {
+                hasFlying = true;
+                break;
+            }
+        }
+        if (!hasFlying) {
+            TraitConfig defaults = new TraitConfig();
+            for (TraitConfig.TrainableAttributeConfig defAttr : defaults.attribute_training.trainable_attributes) {
+                if ("minecraft:generic.flying_speed".equals(defAttr.attribute)) {
+                    loaded.attribute_training.trainable_attributes.add(defAttr);
+                    break;
+                }
+            }
+        }
+        loaded.config_version = TraitConfig.CURRENT_CONFIG_VERSION;
+        return true;
     }
 
     public static synchronized TraitConfig applyDatapackOverrides(Collection<PetTraitDefinition> defs) {
@@ -127,6 +159,12 @@ public final class TraitConfigManager {
         }
         if (loaded.attribute_training.trainable_attributes == null) {
             loaded.attribute_training.trainable_attributes = defaults.attribute_training.trainable_attributes;
+        } else {
+            for (TraitConfig.TrainableAttributeConfig a : loaded.attribute_training.trainable_attributes) {
+                if (a != null && "minecraft:generic.flying_speed".equals(a.attribute)) {
+                    a.require_existing_attribute = true;
+                }
+            }
         }
         if (loaded.absorption_shield == null) {
             loaded.absorption_shield = defaults.absorption_shield;

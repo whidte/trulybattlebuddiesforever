@@ -75,6 +75,10 @@ public final class PetTrainingService {
         if (PetStatCapService.isEntityBlacklisted(live, snapshot)) {
             return new ActionResult(false, "tbbf.msg.entity_blacklisted", readCurrentData(live, snapshot));
         }
+        if (PetStatCapService.requiresExistingAttribute(attrCfg)
+                && !PetStatCapService.hasAttribute(live, snapshot, attrStr)) {
+            return new ActionResult(false, "tbbf.msg.invalid", readCurrentData(live, snapshot));
+        }
 
         PetStatCapService.recordPetBaseStats(server, ownerUuid, live, snapshot);
         ServerPlayer ownerPlayer = server.getPlayerList().getPlayer(ownerUuid);

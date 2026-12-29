@@ -34,7 +34,8 @@ public final class TrainingAttributeRowOverlay implements PetAttributeRowOverlay
 
     @Override
     public boolean forceShowZeroAttribute(ResourceLocation attributeId) {
-        return findConfig(attributeId) != null;
+        TraitConfig.TrainableAttributeConfig cfg = findConfig(attributeId);
+        return cfg != null && !PetStatCapService.requiresExistingAttribute(cfg);
     }
 
     @Override
@@ -121,6 +122,10 @@ public final class TrainingAttributeRowOverlay implements PetAttributeRowOverlay
         if (PetStatCapService.isEntityBlacklisted(ctx.previewEntity(), ctx.petNbt())) return null;
         TraitConfig.TrainableAttributeConfig cfg = findConfig(ctx.attributeId());
         if (cfg == null) return null;
+        if (PetStatCapService.requiresExistingAttribute(cfg)
+                && !PetStatCapService.hasAttribute(ctx.previewEntity(), ctx.petNbt(), cfg.attribute)) {
+            return null;
+        }
         Player player = Minecraft.getInstance().player;
         if (player == null) return null;
 
