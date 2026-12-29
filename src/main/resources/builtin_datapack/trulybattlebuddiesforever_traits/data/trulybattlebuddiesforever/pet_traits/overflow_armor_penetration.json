@@ -1,0 +1,19 @@
+{
+  "id": "trulybattlebuddiesforever:overflow_armor_penetration",
+  "enabled": true,
+  "category": "attack",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_overflow_armor_penetration.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:overflow_armor_penetration",
+  "sortOrder": 30,
+  "params": {
+    "pen_ratios": [0.25, 0.45, 0.7],
+    "low_armor_threshold": 10.0,
+    "overflow_bonus_mult": [0.14, 0.18, 0.22]
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:flint", "count": 16 }, { "item": "minecraft:iron_ingot", "count": 8 }],
+    "2": [{ "item": "minecraft:diamond", "count": 6 }, { "item": "minecraft:quartz_block", "count": 8 }],
+    "3": [{ "item": "minecraft:netherite_scrap", "count": 2 }, { "item": "minecraft:amethyst_shard", "count": 8 }]
+  }
+}

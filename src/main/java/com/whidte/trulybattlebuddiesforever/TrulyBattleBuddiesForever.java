@@ -1,0 +1,383 @@
+package com.whidte.trulybattlebuddiesforever;
+
+import com.mojang.logging.LogUtils;
+import com.whidte.trulybattlebuddiesforever.client.ClientTraitCache;
+import com.whidte.trulybattlebuddiesforever.combat.PetAttackEventHandler;
+import com.whidte.trulybattlebuddiesforever.combat.PetCombatTickHandler;
+import com.whidte.trulybattlebuddiesforever.combat.PetEffectSourceTracker;
+import com.whidte.trulybattlebuddiesforever.combat.PetHurtEventHandler;
+import com.whidte.trulybattlebuddiesforever.combat.SquadScannerService;
+import com.whidte.trulybattlebuddiesforever.config.TraitConfigManager;
+import com.whidte.trulybattlebuddiesforever.data.PetRuntimeCache;
+import com.whidte.trulybattlebuddiesforever.data.PetTraitData;
+import com.whidte.trulybattlebuddiesforever.network.NetworkHandler;
+import com.whidte.trulybattlebuddiesforever.registry.PetTraitManager;
+import com.whidte.trulybattlebuddiesforever.training.PetAttributeModifierApplier;
+import com.whidte.trulybattlebuddiesforever.training.PetStatCapService;
+import com.whidte.trulybattlebuddiesforever.training.TraitMath;
+import com.whidte.trulybestfriends.api.PetClientNbtBuildEvent;
+import com.whidte.trulybestfriends.api.PetRegisteredEvent;
+import com.whidte.trulybestfriends.api.PetRestoredEvent;
+import com.whidte.trulybestfriends.api.TrulyBestFriendsApi;
+import com.whidte.trulybestfriends.network.PetDeathState;
+import com.whidte.trulybestfriends.network.PetIOUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import javax.annotation.Nullable;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.AddReloadListenerEvent;
+import net.minecraftforge.event.OnDatapackSyncEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.LivingAttackEvent;
+import net.minecraftforge.event.entity.living.LivingDamageEvent;
+import net.minecraftforge.event.entity.living.LivingDeathEvent;
+import net.minecraftforge.event.entity.living.LivingEvent;
+import net.minecraftforge.event.entity.living.LivingFallEvent;
+import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.event.entity.living.MobEffectEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.ServerAboutToStartEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.loading.FMLPaths;
+import net.minecraftforge.server.ServerLifecycleHooks;
+import org.slf4j.Logger;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+
+@Mod(TrulyBattleBuddiesForever.MOD_ID)
+public class TrulyBattleBuddiesForever {
+    public static final String MOD_ID = "trulybattlebuddiesforever";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    private static final Map<UUID, Float> PRE_TARGET_HEALTH = new ConcurrentHashMap<>();
+
+    public TrulyBattleBuddiesForever() {
+        TraitConfigManager.init(FMLPaths.CONFIGDIR.get());
+        NetworkHandler.register();
+        MinecraftForge.EVENT_BUS.register(this);
+
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> ClientTraitCache::registerClientExtensions);
+    }
+
+    public static ResourceLocation rl(String path) {
+        return new ResourceLocation(MOD_ID, path);
+    }
+
+    @SubscribeEvent
+    public void onAddReloadListeners(AddReloadListenerEvent event) {
+        event.addListener(new PetTraitManager());
+    }
+
+    @SubscribeEvent
+    public void onServerAboutToStart(ServerAboutToStartEvent event) {
+        PetTraitManager.reloadFromResourceManager(event.getServer().getResourceManager());
+    }
+
+    @SubscribeEvent
+    public void onDatapackSync(OnDatapackSyncEvent event) {
+        if (event.getPlayer() != null) {
+            NetworkHandler.sendRegistryToPlayer(event.getPlayer());
+        } else {
+            SquadScannerService.resyncAllLoadedPets(event.getPlayerList().getServer());
+            for (ServerPlayer player : event.getPlayerList().getPlayers()) {
+                NetworkHandler.sendRegistryToPlayer(player);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player && player.getServer() != null) {
+            PetStatCapService.seedOwnerHighWaterMarks(player.getServer(), player.getUUID());
+            NetworkHandler.sendRegistryToPlayer(player);
+        }
+    }
+
+    @SubscribeEvent
+    public void onServerStopping(ServerStoppingEvent event) {
+        PetTraitManager.clear();
+        PetRuntimeCache.clear();
+        PetEffectSourceTracker.clear();
+        PRE_TARGET_HEALTH.clear();
+    }
+
+    @SubscribeEvent
+    public void onMobEffectAdded(MobEffectEvent.Added event) {
+        LivingEntity target = event.getEntity();
+        if (target == null || target.level().isClientSide()) return;
+        if (event.getEffectInstance() != null) {
+            PetEffectSourceTracker.onEffectAdded(
+                    target, event.getEffectInstance().getEffect(), event.getEffectSource());
+        }
+    }
+
+    @SubscribeEvent
+    public void onMobEffectExpired(MobEffectEvent.Expired event) {
+        LivingEntity target = event.getEntity();
+        if (target == null || target.level().isClientSide()) return;
+        if (event.getEffectInstance() != null) {
+            PetEffectSourceTracker.onEffectRemoved(target, event.getEffectInstance().getEffect());
+        }
+    }
+
+    @SubscribeEvent
+    public void onMobEffectRemoved(MobEffectEvent.Remove event) {
+        LivingEntity target = event.getEntity();
+        if (target == null || target.level().isClientSide()) return;
+        if (event.getEffect() != null) {
+            PetEffectSourceTracker.onEffectRemoved(target, event.getEffect());
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public void onLivingDeath(LivingDeathEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target == null || target.level().isClientSide()) return;
+        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null)
+                && PetHurtEventHandler.tryTriggerThouShaltNotDie(target, event.getSource())) {
+            event.setCanceled(true);
+            return;
+        }
+        PetEffectSourceTracker.onTargetRemovedOrDied(target.getUUID());
+        PRE_TARGET_HEALTH.remove(target.getUUID());
+        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null)) {
+            PetTraitData data = PetRuntimeCache.readData(target);
+            if (data.lastRegenGameTick >= 0L) {
+                data.lastRegenGameTick = -1L;
+                PetRuntimeCache.writeData(target, data);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPetRegistered(PetRegisteredEvent event) {
+        if (event.getLevel().getServer() == null) return;
+        boolean raised = PetStatCapService.recordPetBaseStats(
+                event.getLevel().getServer(), event.getOwnerUuid(), event.getEntity(), event.getSnapshot());
+        if (raised) {
+            ServerPlayer owner = event.getLevel().getServer().getPlayerList().getPlayer(event.getOwnerUuid());
+            if (owner != null) {
+                NetworkHandler.sendRegistryToPlayer(owner);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPetRestored(PetRestoredEvent event) {
+        LivingEntity pet = event.getEntity();
+        PetTraitData data = PetRuntimeCache.readData(pet);
+        PetTraitData.RuntimeState rt = PetRuntimeCache.get(pet.getUUID());
+        PetAttributeModifierApplier.syncAll(pet, data, rt);
+        if (!PetStatCapService.isEntityBlacklisted(pet, null)) {
+            int regenTier = data.getEquippedTier(MOD_ID + ":absorption_shield");
+            if (regenTier > 0) {
+                long now = event.getLevel().getServer().overworld().getGameTime();
+                if (event.getReason() == PetRestoredEvent.RestoreReason.REVIVE) {
+                    data.lastRegenGameTick = now;
+                    PetRuntimeCache.writeData(pet, data);
+                } else if (pet.isAlive()) {
+                    if (data.lastRegenGameTick < 0L || data.lastRegenGameTick > now) {
+                        data.lastRegenGameTick = now;
+                        PetRuntimeCache.writeData(pet, data);
+                    } else {
+                        TraitMath.OfflineRegenResult regen = TraitMath.computeElapsedRegen(
+                                TraitConfigManager.get(), regenTier, pet.getMaxHealth(),
+                                data.lastRegenGameTick, now);
+                        if (regen.pulses() > 0L) {
+                            if (regen.healAmount() > 1.0e-5 && pet.getHealth() < pet.getMaxHealth()) {
+                                pet.heal((float) regen.healAmount());
+                            }
+                            data.lastRegenGameTick = regen.nextPulseGameTick();
+                            PetRuntimeCache.writeData(pet, data);
+                        }
+                    }
+                }
+            }
+            int saveTier = data.getEquippedTier(MOD_ID + ":thou_shalt_not_die");
+            if (saveTier > 0 && pet.isAlive()) {
+                long nowDayTime = event.getLevel().getServer().overworld().getDayTime();
+                TraitMath.DeathSaveChargeUpdate upd = TraitMath.computeDeathSaveChargeUpdate(
+                        TraitConfigManager.get(), saveTier, data.deathSaveCharges, data.deathSaveAccumTicks,
+                        data.deathSaveLastDayTime, nowDayTime);
+                if (upd.changed()) {
+                    data.deathSaveCharges = upd.charges();
+                    data.deathSaveAccumTicks = upd.accumTicks();
+                    data.deathSaveLastDayTime = upd.lastDayTime();
+                    PetRuntimeCache.writeData(pet, data);
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onPetClientNbtBuild(PetClientNbtBuildEvent event) {
+        CompoundTag src = event.getSourceSnapshot();
+        CompoundTag client = event.getClientNbt();
+        if (src.contains(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY)) {
+            CompoundTag persistent = src.getCompound(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY);
+            if (persistent.contains(PetTraitData.ROOT_TAG)) {
+                CompoundTag traitTag = persistent.getCompound(PetTraitData.ROOT_TAG);
+                client.put(PetTraitData.ROOT_TAG, traitTag.copy());
+
+                var server = event.getViewer() != null ? event.getViewer().getServer() : null;
+                if (server != null
+                        && !PetDeathState.isDeadSnapshot(src)
+                        && !PetStatCapService.isEntityBlacklisted(null, src)) {
+                    PetTraitData data = PetTraitData.load(traitTag);
+                    int saveTier = data.getEquippedTier(MOD_ID + ":thou_shalt_not_die");
+                    if (saveTier > 0) {
+                        long nowDayTime = server.overworld().getDayTime();
+                        TraitMath.DeathSaveChargeUpdate upd = TraitMath.computeDeathSaveChargeUpdate(
+                                TraitConfigManager.get(), saveTier, data.deathSaveCharges, data.deathSaveAccumTicks,
+                                data.deathSaveLastDayTime, nowDayTime);
+                        if (upd.changed()) {
+                            CompoundTag clientTraitTag = traitTag.copy();
+                            clientTraitTag.putInt("DeathSaveCharges", upd.charges());
+                            clientTraitTag.putLong("DeathSaveAccumTicks", upd.accumTicks());
+                            clientTraitTag.putLong("DeathSaveLastDayTime", upd.lastDayTime());
+                            client.put(PetTraitData.ROOT_TAG, clientTraitTag);
+                        }
+                    }
+                    if (src.getBoolean("Recalled")
+                            || TrulyBestFriendsApi.findLoadedPet(server, event.getPetUuid()) == null) {
+                        int regenTier = data.getEquippedTier(MOD_ID + ":absorption_shield");
+                        if (regenTier > 0 && data.lastRegenGameTick >= 0L) {
+                            float curHp = PetIOUtil.healthFrom(client);
+                            float maxHp = Math.max(curHp, PetIOUtil.maxHealthFrom(client));
+                            if (curHp > 0.0F && curHp < maxHp) {
+                                long now = server.overworld().getGameTime();
+                                TraitMath.OfflineRegenResult regen = TraitMath.computeElapsedRegen(
+                                        TraitConfigManager.get(), regenTier, maxHp,
+                                        data.lastRegenGameTick, now);
+                                if (regen.healAmount() > 1.0e-5) {
+                                    client.putFloat("Health", Math.min(maxHp, curHp + (float) regen.healAmount()));
+                                    if (maxHp > 0.0F) {
+                                        client.putFloat("MaxHealth", maxHp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onServerTick(TickEvent.ServerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) return;
+        var server = ServerLifecycleHooks.getCurrentServer();
+        if (server == null) return;
+        if (server.getTickCount() % 20 == 0) {
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (PetStatCapService.recordPlayerTotalStats(server, player)) {
+                    NetworkHandler.sendRegistryToPlayer(player);
+                }
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public void onLivingTick(LivingEvent.LivingTickEvent event) {
+        LivingEntity living = event.getEntity();
+        if (living.level() instanceof ServerLevel level
+                && TrulyBestFriendsApi.isTrackedOwnedPet(living, null)) {
+            PetCombatTickHandler.tickPet(living, level);
+        }
+    }
+
+    @SubscribeEvent
+    public void onLivingFall(LivingFallEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target == null || target.level().isClientSide()) return;
+        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null)
+                && PetHurtEventHandler.isFallDamageImmune(target)) {
+            event.setDamageMultiplier(0.0f);
+            event.setCanceled(true);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGH)
+    public void onLivingAttack(LivingAttackEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide()) return;
+        if (event.getSource() != null
+                && event.getSource().is(DamageTypeTags.IS_FALL)
+                && TrulyBestFriendsApi.isTrackedOwnedPet(target, null)
+                && PetHurtEventHandler.isFallDamageImmune(target)) {
+            event.setCanceled(true);
+            return;
+        }
+        LivingEntity attacker = resolveAttackingPet(target, event.getSource());
+        if (attacker != null) {
+            PetAttackEventHandler.handleIncomingAttack(attacker, target);
+        }
+    }
+
+    @Nullable
+    private static LivingEntity resolveAttackingPet(LivingEntity target, DamageSource source) {
+        if (source == null) return null;
+        if (source.getEntity() instanceof LivingEntity attacker
+                && TrulyBestFriendsApi.isTrackedOwnedPet(attacker, null)) {
+            return attacker;
+        }
+        if (source.getEntity() == null) {
+            return PetEffectSourceTracker.resolveActiveDotPet(target);
+        }
+        return null;
+    }
+
+    @SubscribeEvent
+    public void onLivingHurt(LivingHurtEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide()) return;
+
+        float amount = event.getAmount();
+        LivingEntity attacker = resolveAttackingPet(target, event.getSource());
+        if (attacker != null) {
+            PRE_TARGET_HEALTH.put(target.getUUID(), target.getHealth());
+            amount = PetAttackEventHandler.handlePreMitigationDamage(attacker, target, event.getSource(), amount);
+        }
+        event.setAmount(amount);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onLivingDamage(LivingDamageEvent event) {
+        LivingEntity target = event.getEntity();
+        if (target.level().isClientSide()) return;
+
+        float damage = event.getAmount();
+        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null)) {
+            float absBefore = target.getAbsorptionAmount();
+            float hpBefore = target.getHealth();
+            damage = PetHurtEventHandler.handlePreAbsorption(target, event.getSource(), damage);
+            event.setAmount(damage);
+
+            if (!target.isRemoved()) {
+                float absorbed = Math.min(absBefore, damage);
+                float absAfter = Math.max(0.0f, absBefore - absorbed);
+                float hpLost = Math.min(hpBefore, Math.max(0.0f, damage - absorbed));
+                PetHurtEventHandler.handlePostHurt(target, event.getSource(), absBefore, absAfter, hpLost);
+            }
+        }
+
+        LivingEntity attacker = resolveAttackingPet(target, event.getSource());
+        if (attacker != null) {
+            Float preHp = PRE_TARGET_HEALTH.remove(target.getUUID());
+            PetAttackEventHandler.handlePostAttack(attacker, target, event.getSource(),
+                    damage, preHp != null ? preHp : target.getHealth());
+        }
+    }
+}

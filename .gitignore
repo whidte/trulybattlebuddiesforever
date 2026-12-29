@@ -1,0 +1,25 @@
+# Build output
+.gradle/
+build/
+run/
+run-data/
+logs/
+mcmodsrepo/
+
+# IDE
+.idea/
+*.iml
+.idea_modules/
+.eclipse/
+.classpath
+.project
+.settings/
+.vscode/
+bin/
+
+# Local integration jars
+libs/*.jar
+!libs/README.md
+
+# Logs
+*.log

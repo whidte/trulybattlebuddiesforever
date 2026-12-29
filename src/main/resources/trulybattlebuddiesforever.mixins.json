@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.whidte.trulybattlebuddiesforever.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "trulybattlebuddiesforever.refmap.json",
+  "mixins": [
+    "EntityCollisionMixin",
+    "LivingEntityCombatMixin",
+    "MobEffectTickMixin",
+    "ServerPacksSourceMixin"
+  ],
+  "client": [
+    "TrulyScreenCustomTabLayoutMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

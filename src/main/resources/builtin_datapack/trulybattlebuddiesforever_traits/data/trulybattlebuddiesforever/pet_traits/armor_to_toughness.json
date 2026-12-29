@@ -1,0 +1,19 @@
+{
+  "id": "trulybattlebuddiesforever:armor_to_toughness",
+  "enabled": true,
+  "category": "defense",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_armor_to_toughness.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:armor_to_toughness",
+  "sortOrder": 20,
+  "params": {
+    "ratios": [0.5, 0.85, 1.25],
+    "break_cooldown_seconds": [18.0, 15.0, 12.0],
+    "out_of_combat_refill_seconds": 8.0
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:iron_ingot", "count": 16 }],
+    "2": [{ "item": "minecraft:diamond", "count": 8 }, { "item": "minecraft:obsidian", "count": 16 }],
+    "3": [{ "item": "minecraft:netherite_scrap", "count": 2 }, { "item": "minecraft:amethyst_shard", "count": 16 }]
+  }
+}
