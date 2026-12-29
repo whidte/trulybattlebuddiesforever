@@ -1,0 +1,18 @@
+{
+  "id": "trulybattlebuddiesforever:follow_range_bonus",
+  "enabled": false,
+  "category": "special",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_follow_range_bonus.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:follow_range_bonus",
+  "sortOrder": 30,
+  "params": {
+    "flat_blocks": [2.0, 4.0, 6.0],
+    "final_hard_cap": 22.0
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:spyglass", "count": 1 }, { "item": "minecraft:amethyst_shard", "count": 8 }],
+    "2": [{ "item": "minecraft:ender_eye", "count": 4 }, { "item": "minecraft:glowstone_dust", "count": 8 }],
+    "3": [{ "item": "minecraft:netherite_scrap", "count": 2 }, { "item": "minecraft:echo_shard", "count": 4 }]
+  }
+}

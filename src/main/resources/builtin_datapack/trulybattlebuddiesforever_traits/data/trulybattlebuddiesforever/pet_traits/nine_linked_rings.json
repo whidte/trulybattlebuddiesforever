@@ -1,0 +1,24 @@
+{
+  "id": "trulybattlebuddiesforever:nine_linked_rings",
+  "enabled": true,
+  "category": "defense",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_nine_linked_rings.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:nine_linked_rings",
+  "sortOrder": 30,
+  "params": {
+    "max_rings": 9,
+    "eff_hp_ratios": [0.16, 0.13, 0.105],
+    "raw_hp_floor_ratio": 0.08,
+    "out_of_combat_delay_seconds": 9.0,
+    "out_of_combat_regen_seconds": 1.5,
+    "combat_regen_seconds": [11.0, 8.8, 6.4],
+    "resistance_duration_ticks": 40,
+    "max_resistance_level": 5
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:copper_ingot", "count": 8 }, { "item": "minecraft:chain", "count": 4 }],
+    "2": [{ "item": "minecraft:ender_pearl", "count": 4 }, { "item": "minecraft:lapis_block", "count": 8 }],
+    "3": [{ "item": "minecraft:heart_of_the_sea", "count": 1 }, { "item": "minecraft:echo_shard", "count": 4 }]
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "id": "trulybattlebuddiesforever:absorption_shield",
+  "enabled": true,
+  "category": "defense",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_absorption_shield.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:absorption_shield",
+  "sortOrder": 10,
+  "params": {
+    "flat_amount": 1.0,
+    "max_health_fraction": 0.01,
+    "pulse_interval_ticks": [50, 35, 25]
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:gold_ingot", "count": 8 }],
+    "2": [{ "item": "minecraft:golden_apple", "count": 4 }, { "item": "minecraft:iron_block", "count": 8 }],
+    "3": [{ "item": "minecraft:totem_of_undying", "count": 1 }, { "item": "minecraft:netherite_scrap", "count": 2 }]
+  }
+}

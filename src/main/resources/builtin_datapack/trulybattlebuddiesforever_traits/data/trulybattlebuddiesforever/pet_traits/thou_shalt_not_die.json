@@ -1,0 +1,19 @@
+{
+  "id": "trulybattlebuddiesforever:thou_shalt_not_die",
+  "enabled": true,
+  "category": "special",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_thou_shalt_not_die.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:thou_shalt_not_die",
+  "sortOrder": 30,
+  "params": {
+    "max_charges": [1, 2, 3],
+    "charge_cooldown_ticks": 24000,
+    "survive_health": 1.0
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:ender_pearl", "count": 4 }, { "item": "minecraft:gold_ingot", "count": 8 }],
+    "2": [{ "item": "minecraft:golden_apple", "count": 4 }, { "item": "minecraft:echo_shard", "count": 4 }],
+    "3": [{ "item": "minecraft:totem_of_undying", "count": 1 }, { "item": "minecraft:netherite_scrap", "count": 2 }]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "id": "trulybattlebuddiesforever:short_burst_detonation",
+  "enabled": true,
+  "category": "attack",
+  "icon": "trulybattlebuddiesforever:textures/gui/trait_short_burst_detonation.png",
+  "maxTier": 3,
+  "effectType": "trulybattlebuddiesforever:short_burst_detonation",
+  "sortOrder": 20,
+  "params": {
+    "record_seconds": 4.0,
+    "burst_ratios": [1.15, 1.7, 2.3],
+    "cooldown_seconds": [14.0, 12.0, 10.0],
+    "cdr_per_hit_seconds": [0.6, 0.8, 1.0],
+    "cdr_icd_ticks": 20
+  },
+  "upgradeCosts": {
+    "1": [{ "item": "minecraft:gunpowder", "count": 16 }, { "item": "minecraft:redstone", "count": 8 }],
+    "2": [{ "item": "minecraft:fire_charge", "count": 8 }, { "item": "minecraft:ghast_tear", "count": 4 }],
+    "3": [{ "item": "minecraft:netherite_scrap", "count": 2 }, { "item": "minecraft:echo_shard", "count": 4 }]
+  }
+}
