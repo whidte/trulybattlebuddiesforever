@@ -54,6 +54,27 @@ public final class PetHurtEventHandler {
     }
 
     /**
+     * Returns true if {@code target} is a fall-immune pet OR is riding a fall-immune pet mount
+     * (e.g. Camel/Horse/Donkey/Mule/Llama whose AbstractHorse#causeFallDamage damages passengers directly).
+     */
+    public static boolean isFallProtected(LivingEntity target) {
+        if (target == null) return false;
+        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null) && isFallDamageImmune(target)) {
+            return true;
+        }
+        Entity vehicle = target.getVehicle();
+        while (vehicle != null) {
+            if (vehicle instanceof LivingEntity mount
+                    && TrulyBestFriendsApi.isTrackedOwnedPet(mount, null)
+                    && isFallDamageImmune(mount)) {
+                return true;
+            }
+            vehicle = vehicle.getVehicle();
+        }
+        return false;
+    }
+
+    /**
      * Triggers "Thou Shalt Not Die" (请君勿死) on lethal damage:
      * cancels death, sets health to survive_health (default 1.0), clears fire/freeze/harmful effects,
      * consumes 1 charge, and recalls the pet via TBF's snapshot recall.

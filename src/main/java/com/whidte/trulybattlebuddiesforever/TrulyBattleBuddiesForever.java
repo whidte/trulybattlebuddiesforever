@@ -397,8 +397,7 @@ public class TrulyBattleBuddiesForever {
     public void onLivingFall(LivingFallEvent event) {
         LivingEntity target = event.getEntity();
         if (target == null || target.level().isClientSide()) return;
-        if (TrulyBestFriendsApi.isTrackedOwnedPet(target, null)
-                && PetHurtEventHandler.isFallDamageImmune(target)) {
+        if (PetHurtEventHandler.isFallProtected(target)) {
             event.setDamageMultiplier(0.0f);
             event.setCanceled(true);
         }
@@ -410,8 +409,7 @@ public class TrulyBattleBuddiesForever {
         if (target.level().isClientSide()) return;
         if (event.getSource() != null
                 && event.getSource().is(DamageTypeTags.IS_FALL)
-                && TrulyBestFriendsApi.isTrackedOwnedPet(target, null)
-                && PetHurtEventHandler.isFallDamageImmune(target)) {
+                && PetHurtEventHandler.isFallProtected(target)) {
             event.setCanceled(true);
             return;
         }
