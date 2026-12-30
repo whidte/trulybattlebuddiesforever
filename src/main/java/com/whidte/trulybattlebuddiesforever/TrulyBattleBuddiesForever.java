@@ -34,6 +34,8 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.AddReloadListenerEvent;
 import net.minecraftforge.event.OnDatapackSyncEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingDeathEvent;
@@ -280,6 +282,10 @@ public class TrulyBattleBuddiesForever {
         if (event.phase != TickEvent.Phase.END) return;
         var server = ServerLifecycleHooks.getCurrentServer();
         if (server == null) return;
+        if (!PRE_TARGET_HEALTH.isEmpty()) PRE_TARGET_HEALTH.clear();
+        if (server.getTickCount() % 200 == 0) {
+            PetEffectSourceTracker.pruneStaleRecentAttacks(server.overworld().getGameTime());
+        }
         if (server.getTickCount() % 20 == 0) {
             for (ServerPlayer player : server.getPlayerList().getPlayers()) {
                 if (PetStatCapService.recordPlayerTotalStats(server, player)) {
@@ -287,6 +293,47 @@ public class TrulyBattleBuddiesForever {
                 }
             }
         }
+    }
+
+    @SubscribeEvent
+    public void onEntityLeaveLevel(EntityLeaveLevelEvent event) {
+        if (event.getLevel().isClientSide()) return;
+        if (event.getEntity() instanceof LivingEntity living) {
+            UUID id = living.getUUID();
+            PetEffectSourceTracker.onTargetRemovedOrDied(id);
+            PRE_TARGET_HEALTH.remove(id);
+        }
+    }
+
+    @SubscribeEvent
+    public void onEntityJoinLevel(EntityJoinLevelEvent event) {
+        if (event.getLevel().isClientSide()
+                || !(event.getLevel() instanceof ServerLevel level)
+                || level.getServer() == null) {
+            return;
+        }
+        if (!(event.getEntity() instanceof LivingEntity pet)) return;
+        level.getServer().execute(() -> {
+            if (pet.isRemoved() || !pet.isAlive()) return;
+            UUID ownerUuid = TrulyBestFriendsApi.getPetOwnerUuid(pet);
+            if (ownerUuid == null || !TrulyBestFriendsApi.isTrackedOwnedPet(pet, ownerUuid)) return;
+            PetTraitData liveData = PetRuntimeCache.readData(pet);
+            var snapshotOpt = TrulyBestFriendsApi.readPetSnapshot(level.getServer(), ownerUuid, pet.getUUID());
+            if (snapshotOpt.isPresent()) {
+                CompoundTag snap = snapshotOpt.get();
+                if (snap.contains(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY)) {
+                    CompoundTag persistent = snap.getCompound(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY);
+                    if (persistent.contains(PetTraitData.ROOT_TAG)) {
+                        PetTraitData snapData = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
+                        if (liveData.mergeFromNewerSnapshot(snapData)) {
+                            PetRuntimeCache.writeData(pet, liveData);
+                        }
+                    }
+                }
+            }
+            PetTraitData.RuntimeState rt = PetRuntimeCache.get(pet.getUUID());
+            PetAttributeModifierApplier.syncAll(pet, liveData, rt);
+        });
     }
 
     @SubscribeEvent

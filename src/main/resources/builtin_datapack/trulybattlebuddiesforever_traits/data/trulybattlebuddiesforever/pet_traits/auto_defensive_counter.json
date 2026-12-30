@@ -8,7 +8,6 @@
   "sortOrder": 10,
   "params": {
     "charge_seconds": 3.0,
-    "range": [20.0, 22.0, 24.0],
     "cooldown_seconds": [11.0, 9.0, 7.0],
     "no_target_refund_ratio": 0.6,
     "armor_ignore_ratio": 0.75,

@@ -503,8 +503,10 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
         boolean equipped = data.isTraitEquipped(def.id());
         boolean isMax = tier >= def.maxTier();
         int catWeight = data.getCategoryWeight(def.category(), config);
-        int reqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), tier + 1);
-        boolean weightOk = catWeight >= reqWeight;
+        int equipReqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), 1);
+        int upgradeReqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), tier + 1);
+        boolean equipWeightOk = catWeight >= equipReqWeight;
+        boolean upgradeWeightOk = catWeight >= upgradeReqWeight;
 
         // Right vertically stacked vanilla buttons (Equip on top, Upgrade on bottom)
         int btnW = 42;
@@ -602,14 +604,14 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
             }
         }
 
-        boolean canEquip = tier > 0 && weightOk;
+        boolean canEquip = tier > 0 && equipWeightOk;
         String equipLabel = equipped
                 ? Component.translatable("tbbf.ui.unequip").getString()
                 : Component.translatable("tbbf.ui.equip").getString();
         drawVanillaButton(g, font, equipBtnX, equipBtnY, equipBtnW, equipBtnH, equipLabel,
                 canEquip, isInRect(mouseX, mouseY, equipBtnX, equipBtnY, equipBtnW, equipBtnH));
 
-        boolean canUpgrade = !isMax && weightOk && (creative || canAffordAll);
+        boolean canUpgrade = !isMax && upgradeWeightOk && (creative || canAffordAll);
         String upLabel = isMax
                 ? Component.translatable("tbbf.ui.max").getString()
                 : (tier == 0 ? Component.translatable("tbbf.ui.unlock").getString()
@@ -1012,9 +1014,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
             addUpgradeDiff(lines, fromTier, "tbbf.upgrade.cooldown",
                     formatCompactNum(TraitConfig.pickTier(cfg.cooldown_seconds, fromTier)) + "s",
                     formatCompactNum(TraitConfig.pickTier(cfg.cooldown_seconds, toTier)) + "s");
-            addUpgradeDiff(lines, fromTier, "tbbf.upgrade.range",
-                    formatCompactNum(TraitConfig.pickTier(cfg.range, fromTier)) + blockUnit,
-                    formatCompactNum(TraitConfig.pickTier(cfg.range, toTier)) + blockUnit);
         } else if (id.endsWith(":short_burst_detonation")) {
             var cfg = config.short_burst_detonation;
             addUpgradeDiff(lines, fromTier, "tbbf.upgrade.burst",

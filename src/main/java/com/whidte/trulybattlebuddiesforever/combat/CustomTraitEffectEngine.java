@@ -36,9 +36,8 @@ public final class CustomTraitEffectEngine {
         return UUID.nameUUIDFromBytes(raw.getBytes(StandardCharsets.UTF_8));
     }
 
-    public static void syncCustomAttributeModifiers(LivingEntity pet, PetTraitData data,
-                                                    @Nullable PetTraitData.RuntimeState rt, boolean active) {
-        if (pet == null || data == null) return;
+    public static boolean syncCustomAttributeModifiers(LivingEntity pet, PetTraitData data, boolean active) {
+        if (pet == null || data == null) return false;
         Map<String, String> desired = new LinkedHashMap<>();
 
         if (active) {
@@ -72,28 +71,31 @@ public final class CustomTraitEffectEngine {
             }
         }
 
-        if (rt != null) {
-            for (Map.Entry<String, String> prev : rt.appliedCustomAttributes.entrySet()) {
-                if (!desired.containsKey(prev.getKey())) {
-                    removeModifierByUuid(pet, prev.getKey(), prev.getValue());
-                }
+        // Sweep any previously persisted custom modifiers no longer desired (survives relog/recall).
+        for (Map.Entry<String, String> prev : data.appliedCustomAttributes.entrySet()) {
+            if (!desired.containsKey(prev.getKey())) {
+                removeModifierByUuid(pet, prev.getKey(), prev.getValue());
             }
-            rt.appliedCustomAttributes.clear();
-            rt.appliedCustomAttributes.putAll(desired);
-        } else if (!active) {
-            removeAllKnownCustomAttributes(pet);
         }
-    }
-
-    private static void removeAllKnownCustomAttributes(LivingEntity pet) {
+        // Also sweep all currently loaded datapack attribute_modifier definitions for pre-migration saves.
         for (PetTraitDefinition def : PetTraitManager.all()) {
             List<PetTraitDefinition.TraitEffect> effects = def.effects();
             for (int i = 0; i < effects.size(); i++) {
                 PetTraitDefinition.TraitEffect eff = effects.get(i);
                 if (!"attribute_modifier".equals(eff.type()) || eff.attribute().isEmpty()) continue;
-                removeModifierByUuid(pet, customAttrModifierUuid(def.id(), i).toString(), eff.attribute());
+                String modKey = customAttrModifierUuid(def.id(), i).toString();
+                if (!desired.containsKey(modKey)) {
+                    removeModifierByUuid(pet, modKey, eff.attribute());
+                }
             }
         }
+
+        boolean changed = !data.appliedCustomAttributes.equals(desired);
+        if (changed) {
+            data.appliedCustomAttributes.clear();
+            data.appliedCustomAttributes.putAll(desired);
+        }
+        return changed;
     }
 
     private static void removeModifierByUuid(LivingEntity pet, String uuidStr, String attrId) {

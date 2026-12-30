@@ -14,6 +14,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attribute;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -75,9 +77,8 @@ public final class PetTrainingService {
         if (PetStatCapService.isEntityBlacklisted(live, snapshot)) {
             return new ActionResult(false, "tbbf.msg.entity_blacklisted", readCurrentData(live, snapshot));
         }
-        if (PetStatCapService.requiresExistingAttribute(attrCfg)
-                && !PetStatCapService.hasAttribute(live, snapshot, attrStr)) {
-            return new ActionResult(false, "tbbf.msg.invalid", readCurrentData(live, snapshot));
+        if (!PetStatCapService.hasAttribute(live, snapshot, attrStr)) {
+            return new ActionResult(false, "tbbf.msg.attr_unsupported", readCurrentData(live, snapshot));
         }
 
         PetStatCapService.recordPetBaseStats(server, ownerUuid, live, snapshot);
@@ -97,33 +98,60 @@ public final class PetTrainingService {
         }
 
         boolean bypassCost = player.isCreative();
-        if (!bypassCost) {
-            if (ExactXpUtil.getTotalXp(player) < stepRes.xpCost()) {
-                return new ActionResult(false, "tbbf.msg.not_enough_xp", currentData);
+        int xpCost = stepRes.xpCost();
+        if (!bypassCost && ExactXpUtil.getTotalXp(player) < xpCost) {
+            return new ActionResult(false, "tbbf.msg.not_enough_xp", currentData);
+        }
+
+        double liveBeforeValue = Double.NaN;
+        if (live != null) {
+            Attribute attr = PetStatCapService.resolveAttribute(attrStr);
+            AttributeInstance beforeInst = attr != null ? live.getAttribute(attr) : null;
+            if (beforeInst == null) {
+                return new ActionResult(false, "tbbf.msg.attr_unsupported", currentData);
             }
-            if (!ExactXpUtil.consumeXp(player, stepRes.xpCost())) {
-                return new ActionResult(false, "tbbf.msg.not_enough_xp", currentData);
-            }
+            liveBeforeValue = beforeInst.getValue();
         }
 
         final double delta = stepRes.actualGain();
+        final double capturedBefore = liveBeforeValue;
         final boolean isMaxHealth = "minecraft:generic.max_health".equals(attrStr);
         final PetTraitData[] updatedHolder = new PetTraitData[1];
+        final boolean[] liveVerified = {false};
+        final LivingEntity[] mutatedEntity = new LivingEntity[1];
         boolean ok = TrulyBestFriendsApi.mutatePetPersistentData(
                 server, ownerUuid, petUuid,
                 persistent -> {
                     PetTraitData data = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
                     data.trainedSteps.put(attrStr, data.getTrainedSteps(attrStr) + 1);
                     data.trainedBonus.put(attrStr, data.getTrainedBonus(attrStr) + delta);
+                    data.mutationSeq++;
                     persistent.put(PetTraitData.ROOT_TAG, data.save());
                     updatedHolder[0] = data;
                 },
                 entity -> {
+                    mutatedEntity[0] = entity;
                     PetTraitData data = PetRuntimeCache.readData(entity);
-                    PetAttributeModifierApplier.syncTrainingModifiers(entity, data, isMaxHealth ? delta : 0.0, isMaxHealth);
+                    PetAttributeModifierApplier.syncTrainingModifiers(entity, data, 0.0, false);
                     PetAttributeModifierApplier.syncTraitPassiveModifiers(entity, data, PetRuntimeCache.get(entity.getUUID()));
+                    liveVerified[0] = PetAttributeModifierApplier.verifyTrainingModifierApplied(
+                            entity, attrStr, data.getTrainedBonus(attrStr), capturedBefore);
                 });
-        return new ActionResult(ok, ok ? "" : "tbbf.msg.pet_not_found", updatedHolder[0]);
+        if (!ok) {
+            return new ActionResult(false, "tbbf.msg.pet_not_found", currentData);
+        }
+        if (live != null && !liveVerified[0]) {
+            PetTraitData rolledBack = rollbackAttributeTraining(server, ownerUuid, petUuid, attrStr, currentSteps, currentBonus);
+            return new ActionResult(false, "tbbf.msg.train_no_effect", rolledBack != null ? rolledBack : currentData);
+        }
+        if (!bypassCost && !ExactXpUtil.consumeXp(player, xpCost)) {
+            PetTraitData rolledBack = rollbackAttributeTraining(server, ownerUuid, petUuid, attrStr, currentSteps, currentBonus);
+            return new ActionResult(false, "tbbf.msg.not_enough_xp", rolledBack != null ? rolledBack : currentData);
+        }
+        if (isMaxHealth && delta > 0.0 && mutatedEntity[0] != null && mutatedEntity[0].isAlive()) {
+            mutatedEntity[0].heal((float) delta);
+        }
+        return new ActionResult(true, "", updatedHolder[0]);
     }
 
     public static ActionResult unlockOrUpgradeTrait(ServerPlayer player, UUID petUuid, ResourceLocation traitId) {
@@ -172,18 +200,12 @@ public final class PetTrainingService {
                     return new ActionResult(false, "tbbf.msg.not_enough_items", currentData);
                 }
             }
-            for (PetTraitDefinition.CostEntry entry : costs) {
-                Predicate<ItemStack> matcher = buildCostMatcher(entry);
-                if (matcher != null) {
-                    TrulyBestFriendsApi.consumeMatchingItems(player, matcher, entry.count());
-                }
-            }
         }
 
+        final CompoundTag prevTag = currentData.save();
         final PetTraitData[] updatedHolder = new PetTraitData[1];
         final long nowDayTime = server.overworld().getDayTime();
-        final boolean isDeathSave = def.id().endsWith(":thou_shalt_not_die")
-                || def.effectType().endsWith(":thou_shalt_not_die");
+        final boolean isDeathSave = PetTraitData.matchesEffect(def.id(), ":thou_shalt_not_die");
         boolean ok = TrulyBestFriendsApi.mutatePetPersistentData(
                 server, ownerUuid, petUuid,
                 persistent -> {
@@ -218,12 +240,31 @@ public final class PetTrainingService {
                         }
                     }
                     data.unlockedTiers.put(def.id(), nextTier);
+                    data.mutationSeq++;
                     persistent.put(PetTraitData.ROOT_TAG, data.save());
                     updatedHolder[0] = data;
                 },
                 entity -> PetAttributeModifierApplier.syncAll(entity, PetRuntimeCache.readData(entity),
                         PetRuntimeCache.get(entity.getUUID())));
-        return new ActionResult(ok, ok ? "" : "tbbf.msg.pet_not_found", updatedHolder[0]);
+        if (!ok) {
+            return new ActionResult(false, "tbbf.msg.pet_not_found", currentData);
+        }
+        if (!bypassCost && !costs.isEmpty()) {
+            for (PetTraitDefinition.CostEntry entry : costs) {
+                Predicate<ItemStack> matcher = buildCostMatcher(entry);
+                if (matcher == null || !TrulyBestFriendsApi.hasMatchingItems(player, matcher, entry.count())) {
+                    PetTraitData rolledBack = rollbackPersistentTag(server, ownerUuid, petUuid, prevTag);
+                    return new ActionResult(false, "tbbf.msg.not_enough_items", rolledBack != null ? rolledBack : currentData);
+                }
+            }
+            for (PetTraitDefinition.CostEntry entry : costs) {
+                Predicate<ItemStack> matcher = buildCostMatcher(entry);
+                if (matcher != null) {
+                    TrulyBestFriendsApi.consumeMatchingItems(player, matcher, entry.count());
+                }
+            }
+        }
+        return new ActionResult(true, "", updatedHolder[0]);
     }
 
     public static ActionResult equipTrait(ServerPlayer player, UUID petUuid, String category,
@@ -292,16 +333,16 @@ public final class PetTrainingService {
                         data.equippedTraits.put(category, targetTraitId);
                         data.onEquipTrait(targetTraitId, rt);
                     }
-                    if (oldTraitId != null && oldTraitId.endsWith(":absorption_shield")
-                            && !targetTraitId.endsWith(":absorption_shield")) {
+                    if (PetTraitData.matchesEffect(oldTraitId, ":absorption_shield")
+                            && !PetTraitData.matchesEffect(targetTraitId, ":absorption_shield")) {
                         data.lastRegenGameTick = -1L;
                     }
-                    if (targetTraitId.endsWith(":absorption_shield")) {
+                    if (PetTraitData.matchesEffect(targetTraitId, ":absorption_shield")) {
                         data.lastRegenGameTick = gameTick;
                     }
                     long nowDayTime = server.overworld().getDayTime();
-                    boolean wasDeathSave = isDeathSaveTrait(oldTraitId);
-                    boolean nowDeathSave = isDeathSaveTrait(targetTraitId);
+                    boolean wasDeathSave = PetTraitData.matchesEffect(oldTraitId, ":thou_shalt_not_die");
+                    boolean nowDeathSave = PetTraitData.matchesEffect(targetTraitId, ":thou_shalt_not_die");
                     if (wasDeathSave && !nowDeathSave && oldTraitId != null) {
                         int oldTier = data.getUnlockedTier(oldTraitId);
                         if (oldTier > 0) {
@@ -333,19 +374,20 @@ public final class PetTrainingService {
                         }
                     }
                     data.lastSwitchGameTick = gameTick;
+                    data.mutationSeq++;
                     persistent.put(PetTraitData.ROOT_TAG, data.save());
                     updatedHolder[0] = data;
                 },
                 entity -> {
                     PetTraitData data = PetRuntimeCache.readData(entity);
                     PetTraitData.RuntimeState rt = PetRuntimeCache.get(entity.getUUID());
-                    if (oldTraitId != null && oldTraitId.endsWith(":armor_to_toughness")
-                            && !targetTraitId.endsWith(":armor_to_toughness")) {
+                    if (PetTraitData.matchesEffect(oldTraitId, ":armor_to_toughness")
+                            && !PetTraitData.matchesEffect(targetTraitId, ":armor_to_toughness")) {
                         if (PetAttributeModifierApplier.clearToughnessShield(entity, data, rt)) {
                             PetRuntimeCache.writeData(entity, data);
                         }
                     }
-                    if (targetTraitId.endsWith(":armor_to_toughness")
+                    if (PetTraitData.matchesEffect(targetTraitId, ":armor_to_toughness")
                             && data.isOutOfCombatFor(gameTick, rt, config.armor_to_toughness.out_of_combat_refill_seconds)) {
                         data.toughnessShieldBreakCooldownTicks = 0;
                         data.toughnessShieldDamageTaken = 0.0;
@@ -354,13 +396,6 @@ public final class PetTrainingService {
                     PetAttributeModifierApplier.syncTraitPassiveModifiers(entity, data, rt);
                 });
         return new ActionResult(ok, ok ? "" : "tbbf.msg.pet_not_found", updatedHolder[0]);
-    }
-
-    private static boolean isDeathSaveTrait(@Nullable String traitId) {
-        if (traitId == null || traitId.isEmpty()) return false;
-        if (traitId.endsWith(":thou_shalt_not_die")) return true;
-        PetTraitDefinition def = PetTraitManager.get(traitId);
-        return def != null && def.effectType().endsWith(":thou_shalt_not_die");
     }
 
     @Nullable
@@ -393,5 +428,46 @@ public final class PetTrainingService {
             return PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
         }
         return new PetTraitData();
+    }
+
+    @Nullable
+    private static PetTraitData rollbackAttributeTraining(MinecraftServer server, UUID ownerUuid, UUID petUuid,
+                                                          String attrStr, int prevSteps, double prevBonus) {
+        final PetTraitData[] holder = new PetTraitData[1];
+        TrulyBestFriendsApi.mutatePetPersistentData(
+                server, ownerUuid, petUuid,
+                persistent -> {
+                    PetTraitData data = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
+                    if (prevSteps > 0) data.trainedSteps.put(attrStr, prevSteps);
+                    else data.trainedSteps.remove(attrStr);
+                    if (prevBonus > 0.0) data.trainedBonus.put(attrStr, prevBonus);
+                    else data.trainedBonus.remove(attrStr);
+                    data.mutationSeq++;
+                    persistent.put(PetTraitData.ROOT_TAG, data.save());
+                    holder[0] = data;
+                },
+                entity -> {
+                    PetTraitData data = PetRuntimeCache.readData(entity);
+                    PetAttributeModifierApplier.syncAll(entity, data, PetRuntimeCache.get(entity.getUUID()));
+                });
+        return holder[0];
+    }
+
+    @Nullable
+    private static PetTraitData rollbackPersistentTag(MinecraftServer server, UUID ownerUuid, UUID petUuid,
+                                                      CompoundTag prevTag) {
+        final PetTraitData[] holder = new PetTraitData[1];
+        TrulyBestFriendsApi.mutatePetPersistentData(
+                server, ownerUuid, petUuid,
+                persistent -> {
+                    long curSeq = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG)).mutationSeq;
+                    CompoundTag restored = prevTag.copy();
+                    restored.putLong("MutationSeq", Math.max(restored.getLong("MutationSeq"), curSeq) + 1L);
+                    persistent.put(PetTraitData.ROOT_TAG, restored);
+                    holder[0] = PetTraitData.load(restored);
+                },
+                entity -> PetAttributeModifierApplier.syncAll(entity, PetRuntimeCache.readData(entity),
+                        PetRuntimeCache.get(entity.getUUID())));
+        return holder[0];
     }
 }

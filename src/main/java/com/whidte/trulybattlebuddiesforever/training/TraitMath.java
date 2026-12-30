@@ -20,6 +20,13 @@ public final class TraitMath {
         return Math.max(attr.min_cap_floor, playerHighWater * ratio);
     }
 
+    public static double clampCapToRuntimeMax(double effectiveCap, double runtimeAttrMax) {
+        if (Double.isFinite(runtimeAttrMax) && runtimeAttrMax > 0.0) {
+            return Math.min(effectiveCap, runtimeAttrMax);
+        }
+        return effectiveCap;
+    }
+
     public static TrainingStepResult computeTrainingStep(
             TraitConfig config,
             TraitConfig.TrainableAttributeConfig attr,
