@@ -69,11 +69,16 @@ public final class PetStatCapService {
             if (nbtBase != null && nbtBase > 0.0) return true;
             String typeStr = snapshot.getString("EntityType");
             if (typeStr.isEmpty()) typeStr = snapshot.getString("id");
-            ResourceLocation typeId = ResourceLocation.tryParse(typeStr);
-            if (typeId != null) {
-                EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(typeId);
-                if (type != null) {
-                    return hasDefaultAttribute(type, attrId);
+            if (!typeStr.isEmpty()) {
+                ResourceLocation typeId = ResourceLocation.tryParse(typeStr);
+                if (typeId != null) {
+                    try {
+                        EntityType<?> type = ForgeRegistries.ENTITY_TYPES.getValue(typeId);
+                        if (type != null) {
+                            return hasDefaultAttribute(type, attrId);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
             return nbtBase != null;
@@ -228,6 +233,33 @@ public final class PetStatCapService {
             }
         }
         return Double.POSITIVE_INFINITY;
+    }
+
+    public static double sanitizeAttributeValue(String attrId, double value) {
+        if (attrId == null || attrId.isEmpty() || !Double.isFinite(value)) return value;
+        try {
+            Attribute attr = resolveAttribute(attrId);
+            if (attr != null) {
+                return attr.sanitizeValue(value);
+            }
+        } catch (Throwable ignored) {
+        }
+        return value;
+    }
+
+    @Nullable
+    public static String toTbfAttributeKey(String attrId) {
+        if (attrId == null || attrId.isEmpty()) return null;
+        return switch (attrId) {
+            case "minecraft:generic.max_health" -> "max_health";
+            case "minecraft:generic.armor" -> "armor";
+            case "minecraft:generic.armor_toughness" -> "armor_toughness";
+            case "minecraft:generic.movement_speed" -> "movement_speed";
+            case "minecraft:generic.flying_speed" -> "flying_speed";
+            case "minecraft:generic.attack_damage" -> "attack_damage";
+            case "minecraft:generic.jump_strength", "minecraft:horse.jump_strength" -> "jump_strength";
+            default -> null;
+        };
     }
 
     public static double getEffectiveCap(MinecraftServer server, UUID ownerUuid, TraitConfig.TrainableAttributeConfig attr) {

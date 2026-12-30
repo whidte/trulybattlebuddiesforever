@@ -129,6 +129,37 @@ public final class TraitMath {
         return Math.max(1, (int) Math.round(cdSec * 20.0));
     }
 
+    public record ToughnessShieldRegenResult(double newDamageTaken, int newRegenTicks, boolean regenerated) {}
+
+    /**
+     * Ticks unbroken periodic regeneration for armor_to_toughness.
+     * Only ticks when not on break cooldown, active shield > 0, and damageTaken > 0.
+     * Taking non-breaking damage does not reset the timer; breaking, refilling, or active shield reaching 0 resets it.
+     */
+    public static ToughnessShieldRegenResult tickToughnessShieldRegen(
+            TraitConfig config,
+            double maxShield,
+            double currentDamageTaken,
+            int breakCooldownTicks,
+            int currentRegenTicks) {
+        double dmg = Math.max(0.0, currentDamageTaken);
+        double regenAmount = config.armor_to_toughness.regen_amount;
+        int interval = Math.max(1, config.armor_to_toughness.regen_interval_ticks);
+        double active = computeActiveToughnessShield(maxShield, dmg, breakCooldownTicks);
+        if (breakCooldownTicks > 0 || regenAmount <= 1.0e-6 || dmg <= 1.0e-5 || active <= 1.0e-4) {
+            return new ToughnessShieldRegenResult(dmg, 0, false);
+        }
+        int nextTicks = Math.max(0, currentRegenTicks) + 1;
+        if (nextTicks < interval) {
+            return new ToughnessShieldRegenResult(dmg, nextTicks, false);
+        }
+        double newDmg = Math.max(0.0, dmg - regenAmount);
+        if (newDmg <= 1.0e-5) {
+            newDmg = 0.0;
+        }
+        return new ToughnessShieldRegenResult(newDmg, 0, true);
+    }
+
     public record RingHitResult(float finalDamage, double newAccumulated, boolean brokeRing) {}
 
     public static double computeRingThreshold(TraitConfig config, int tier, double maxHp) {

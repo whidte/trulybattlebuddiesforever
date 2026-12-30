@@ -6,6 +6,10 @@ import com.whidte.trulybattlebuddiesforever.config.TraitConfig;
 import com.whidte.trulybattlebuddiesforever.config.TraitConfigManager;
 import com.whidte.trulybattlebuddiesforever.data.PetRuntimeCache;
 import com.whidte.trulybattlebuddiesforever.data.PetTraitData;
+import com.whidte.trulybestfriends.network.PetIOUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -37,10 +41,185 @@ public final class PetAttributeModifierApplier {
         return stableUuid("train_" + attrId);
     }
 
+    public static String trainingModifierDetailName(String attrId) {
+        return TrulyBattleBuddiesForever.MOD_ID + ":train_" + attrId;
+    }
+
+    private static boolean isTrainingDetailName(String name, String attrId) {
+        if (name == null || name.isEmpty()) return false;
+        String safe = attrId.replace(':', '_').replace('.', '_').replace('/', '_');
+        return name.equals(trainingModifierDetailName(attrId))
+                || name.equals(TrulyBattleBuddiesForever.MOD_ID + ":train_" + safe);
+    }
+
+    public static double getAppliedTrainingBonus(LivingEntity pet, String attrId) {
+        if (pet == null || attrId == null || attrId.isEmpty()) return 0.0;
+        Attribute attr = PetStatCapService.resolveAttribute(attrId);
+        if (attr == null) return 0.0;
+        AttributeInstance inst = pet.getAttribute(attr);
+        if (inst == null) return 0.0;
+        AttributeModifier mod = inst.getModifier(trainingModifierUuid(attrId));
+        return mod != null ? Math.max(0.0, mod.getAmount()) : 0.0;
+    }
+
     public static void syncAll(LivingEntity pet, PetTraitData data, PetTraitData.RuntimeState runtime) {
         if (pet == null || data == null) return;
         syncTrainingModifiers(pet, data, 0.0, false);
         syncTraitPassiveModifiers(pet, data, runtime);
+    }
+
+    public static void syncAllWithOfflineHealthGain(LivingEntity pet, PetTraitData data,
+                                                    PetTraitData.RuntimeState runtime) {
+        if (pet == null || data == null) return;
+        double prevAppliedMaxHp = getAppliedTrainingBonus(pet, "minecraft:generic.max_health");
+        double targetMaxHp = PetStatCapService.isEntityBlacklisted(pet, null)
+                ? 0.0
+                : Math.max(0.0, data.getTrainedBonus("minecraft:generic.max_health"));
+        double hpGain = Math.max(0.0, targetMaxHp - prevAppliedMaxHp);
+        syncTrainingModifiers(pet, data, hpGain, hpGain > 1.0e-5);
+        syncTraitPassiveModifiers(pet, data, runtime);
+    }
+
+    public static double computeAttributeTotal(double base, @Nullable ListTag modifiers) {
+        double d0 = base;
+        double multBaseSum = 0.0;
+        double multTotalProd = 1.0;
+        if (modifiers != null) {
+            for (int i = 0; i < modifiers.size(); i++) {
+                CompoundTag m = modifiers.getCompound(i);
+                byte op = m.getByte("op");
+                double amt = m.getDouble("amount");
+                if (op == 0) {
+                    d0 += amt;
+                } else if (op == 1) {
+                    multBaseSum += amt;
+                } else if (op == 2) {
+                    multTotalProd *= (1.0 + amt);
+                }
+            }
+        }
+        return d0 * (1.0 + multBaseSum) * multTotalProd;
+    }
+
+    private static ListTag readVanillaModifiersFromNbt(CompoundTag nbt, String attrId) {
+        ListTag out = new ListTag();
+        if (nbt == null) return out;
+        String shortName = attrId.startsWith("minecraft:") ? attrId.substring(10) : attrId;
+        if (nbt.contains("Attributes", Tag.TAG_LIST)) {
+            ListTag list = nbt.getList("Attributes", Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag entry = list.getCompound(i);
+                String name = entry.getString("Name");
+                if (!attrId.equals(name) && !shortName.equals(name)) continue;
+                if (!entry.contains("Modifiers", Tag.TAG_LIST)) break;
+                ListTag mods = entry.getList("Modifiers", Tag.TAG_COMPOUND);
+                for (int j = 0; j < mods.size(); j++) {
+                    CompoundTag m = mods.getCompound(j);
+                    int opInt = m.getInt("Operation");
+                    if (opInt < 0 || opInt > 2) continue;
+                    CompoundTag conv = new CompoundTag();
+                    conv.putString("name", m.getString("Name"));
+                    conv.putByte("op", (byte) opInt);
+                    conv.putDouble("amount", m.getDouble("Amount"));
+                    out.add(conv);
+                }
+                break;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Idempotently projects persisted {@code TrainedBonus} values into TBF's client display NBT
+     * ({@code TBF_Attributes}, {@code TBF_AttributeDetails}, {@code MaxHealth}, {@code Health})
+     * so recalled and unloaded pets immediately reflect offline training in the sidebar.
+     */
+    public static void projectOfflineTrainingToClientNbt(CompoundTag src, CompoundTag client, PetTraitData data) {
+        if (src == null || client == null || data == null) return;
+        CompoundTag tbfAttrs = client.contains("TBF_Attributes", Tag.TAG_COMPOUND)
+                ? client.getCompound("TBF_Attributes").copy()
+                : new CompoundTag();
+        CompoundTag detailsTag = client.contains("TBF_AttributeDetails", Tag.TAG_COMPOUND)
+                ? client.getCompound("TBF_AttributeDetails").copy()
+                : new CompoundTag();
+        boolean modified = false;
+
+        for (TraitConfig.TrainableAttributeConfig attrCfg : TraitConfigManager.get().attribute_training.trainable_attributes) {
+            String attrId = attrCfg.attribute;
+            String shortKey = PetStatCapService.toTbfAttributeKey(attrId);
+            if (shortKey == null) continue;
+            if (!PetStatCapService.hasAttribute(null, src, attrId)) continue;
+
+            double bonus = Math.max(0.0, data.getTrainedBonus(attrId));
+            String modName = trainingModifierDetailName(attrId);
+            double base;
+            double oldTotal;
+            ListTag existingMods;
+
+            if (detailsTag.contains(shortKey, Tag.TAG_COMPOUND)
+                    && detailsTag.getCompound(shortKey).contains("base", Tag.TAG_ANY_NUMERIC)) {
+                CompoundTag detail = detailsTag.getCompound(shortKey);
+                base = detail.getDouble("base");
+                existingMods = detail.contains("modifiers", Tag.TAG_LIST)
+                        ? detail.getList("modifiers", Tag.TAG_COMPOUND).copy()
+                        : new ListTag();
+                oldTotal = tbfAttrs.contains(shortKey, Tag.TAG_ANY_NUMERIC)
+                        ? tbfAttrs.getDouble(shortKey)
+                        : computeAttributeTotal(base, existingMods);
+            } else {
+                if (bonus <= 1.0e-7) continue;
+                base = PetStatCapService.readRawBase(null, src, attrId);
+                existingMods = readVanillaModifiersFromNbt(src, attrId);
+                oldTotal = tbfAttrs.contains(shortKey, Tag.TAG_ANY_NUMERIC)
+                        ? tbfAttrs.getDouble(shortKey)
+                        : computeAttributeTotal(base, existingMods);
+            }
+
+            ListTag newMods = new ListTag();
+            for (int i = 0; i < existingMods.size(); i++) {
+                CompoundTag m = existingMods.getCompound(i);
+                if (!isTrainingDetailName(m.getString("name"), attrId)) {
+                    newMods.add(m.copy());
+                }
+            }
+            if (bonus <= 1.0e-7 && newMods.size() == existingMods.size()) {
+                continue;
+            }
+            if (bonus > 1.0e-7) {
+                CompoundTag trainMod = new CompoundTag();
+                trainMod.putString("name", modName);
+                trainMod.putByte("op", (byte) 0);
+                trainMod.putDouble("amount", bonus);
+                newMods.add(trainMod);
+            }
+
+            double newTotal = PetStatCapService.sanitizeAttributeValue(attrId, computeAttributeTotal(base, newMods));
+            tbfAttrs.putDouble(shortKey, newTotal);
+
+            CompoundTag updatedDetail = new CompoundTag();
+            updatedDetail.putDouble("base", base);
+            if (!newMods.isEmpty()) {
+                updatedDetail.put("modifiers", newMods);
+            }
+            detailsTag.put(shortKey, updatedDetail);
+            modified = true;
+
+            if ("max_health".equals(shortKey)) {
+                client.putFloat("MaxHealth", (float) newTotal);
+                double hpGain = newTotal - oldTotal;
+                if (hpGain > 1.0e-5) {
+                    float curHp = PetIOUtil.healthFrom(client);
+                    if (curHp > 0.0F) {
+                        client.putFloat("Health", (float) Math.min(newTotal, curHp + hpGain));
+                    }
+                }
+            }
+        }
+
+        if (modified) {
+            client.put("TBF_Attributes", tbfAttrs);
+            client.put("TBF_AttributeDetails", detailsTag);
+        }
     }
 
     public static void syncTrainingModifiers(LivingEntity pet, PetTraitData data,

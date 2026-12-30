@@ -171,6 +171,8 @@ public final class TraitConfig {
         public double[] ratios = {0.50, 0.85, 1.25};
         public double[] break_cooldown_seconds = {18.0, 15.0, 12.0};
         public double out_of_combat_refill_seconds = 8.0;
+        public int regen_interval_ticks = 20;
+        public double regen_amount = 1.0;
     }
 
     public static final class NineLinkedRingsConfig {

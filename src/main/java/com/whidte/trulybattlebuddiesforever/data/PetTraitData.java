@@ -297,6 +297,8 @@ public final class PetTraitData {
             runtime.counterState = counterCooldownTicks > 0 ? CounterState.COOLDOWN : CounterState.IDLE;
         } else if (matchesEffect(traitId, ":lifesteal")) {
             runtime.pendingLifestealHeal = 0.0;
+        } else if (matchesEffect(traitId, ":armor_to_toughness")) {
+            runtime.toughnessShieldRegenTicks = 0;
         }
     }
 
@@ -313,6 +315,7 @@ public final class PetTraitData {
 
     public static final class RuntimeState {
         public int ticksSinceLastHurt = 20 * 60;
+        public int toughnessShieldRegenTicks;
         public double lastAppliedToughness = Double.NaN;
         public float pendingWolfArmorAbsorbed;
         public double pendingLifestealHeal;
