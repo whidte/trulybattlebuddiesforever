@@ -36,6 +36,11 @@ public final class PetCombatTickHandler {
         PetTraitData.RuntimeState rt = PetRuntimeCache.get(pet.getUUID());
         TraitConfig config = TraitConfigManager.get();
 
+        if (config.movement_speed_percent.immune_fall_damage
+                && data.getEquippedTier(TrulyBattleBuddiesForever.MOD_ID + ":movement_speed_percent") > 0) {
+            pet.resetFallDistance();
+        }
+
         int oldToughShieldCd = data.toughnessShieldBreakCooldownTicks;
         boolean cdTicked = data.toughnessShieldBreakCooldownTicks > 0
                 || data.counterCooldownTicks > 0
