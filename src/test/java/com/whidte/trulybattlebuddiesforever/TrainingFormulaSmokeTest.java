@@ -92,6 +92,14 @@ public final class TrainingFormulaSmokeTest {
         require(!TraitConfigManager.migrateIfNeeded(v2Obj, v2Loaded), "v2 JSON must not re-migrate");
         require(v2Loaded.attribute_training.trainable_attributes.size() == 1, "v2 JSON omitting flying_speed must not re-add it");
 
+        // 7. Runtime attribute max cap clamping
+        require(Math.abs(TraitMath.clampCapToRuntimeMax(1200.0, 1024.0) - 1024.0) < 1e-6, "Clamp to finite runtime max");
+        require(Math.abs(TraitMath.clampCapToRuntimeMax(80.0, 1024.0) - 80.0) < 1e-6, "Keep lower effectiveCap");
+        require(Math.abs(TraitMath.clampCapToRuntimeMax(80.0, Double.POSITIVE_INFINITY) - 80.0) < 1e-6, "Ignore infinite runtime max");
+        double clampedArmorCap = TraitMath.clampCapToRuntimeMax(50.0, 30.0);
+        var armorAtRuntimeMax = TraitMath.computeTrainingStep(cfg, armorAttr, 10.0, 20.0, 20, clampedArmorCap);
+        require(!armorAtRuntimeMax.allowed() && armorAtRuntimeMax.cappedAfter(), "Training must stop at runtime max");
+
         System.out.println("TrainingFormulaSmokeTest: passed");
     }
 

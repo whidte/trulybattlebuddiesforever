@@ -19,6 +19,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.DefaultAttributes;
+import net.minecraft.world.entity.ai.attributes.RangedAttribute;
 
 import javax.annotation.Nullable;
 import java.util.LinkedHashMap;
@@ -171,7 +172,7 @@ public final class PetStatCapService {
         boolean changed = false;
         for (TraitConfig.TrainableAttributeConfig attr : config.attribute_training.trainable_attributes) {
             if (!"player_highest_base".equalsIgnoreCase(attr.cap_source)) continue;
-            if (requiresExistingAttribute(attr) && !hasAttribute(live, snapshot, attr.attribute)) continue;
+            if (!hasAttribute(live, snapshot, attr.attribute)) continue;
             double rawBase = readRawBase(live, snapshot, attr.attribute);
             if (saved.recordBaseStat(ownerUuid, attr.attribute, rawBase)) {
                 changed = true;
@@ -218,10 +219,24 @@ public final class PetStatCapService {
         return changed;
     }
 
+    public static double getRuntimeAttributeMaxValue(String attrId) {
+        if (attrId == null || attrId.isEmpty()) return Double.POSITIVE_INFINITY;
+        Holder<Attribute> holder = resolveAttribute(attrId);
+        if (holder != null && holder.value() instanceof RangedAttribute ranged) {
+            double max = ranged.getMaxValue();
+            if (Double.isFinite(max) && max > 0.0) {
+                return max;
+            }
+        }
+        return Double.POSITIVE_INFINITY;
+    }
+
     public static double getEffectiveCap(MinecraftServer server, UUID ownerUuid, TraitConfig.TrainableAttributeConfig attr) {
         TraitConfig config = TraitConfigManager.get();
         double highWater = PlayerStatCapSavedData.get(server).getHighWater(ownerUuid, attr.attribute);
-        return TraitMath.effectiveCap(config, attr, highWater);
+        return TraitMath.clampCapToRuntimeMax(
+                TraitMath.effectiveCap(config, attr, highWater),
+                getRuntimeAttributeMaxValue(attr.attribute));
     }
 
     public static Map<String, Double> getEffectiveCapsForPlayer(MinecraftServer server, UUID ownerUuid) {

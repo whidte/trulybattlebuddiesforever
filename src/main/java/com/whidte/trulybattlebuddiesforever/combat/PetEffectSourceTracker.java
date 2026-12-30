@@ -85,6 +85,13 @@ public final class PetEffectSourceTracker {
         RECENT_PET_ATTACKS.remove(targetUuid);
     }
 
+    public static void pruneStaleRecentAttacks(long nowGameTime) {
+        RECENT_PET_ATTACKS.entrySet().removeIf(entry -> {
+            long gt = entry.getValue().gameTime();
+            return nowGameTime < gt || nowGameTime - gt > 20L;
+        });
+    }
+
     public static void pushActiveTick(UUID targetUuid, @Nullable MobEffect effect) {
         if (targetUuid == null || effect == null) return;
         ACTIVE_TICK.get().push(new ActiveEffectTick(targetUuid, effect));

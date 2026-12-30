@@ -186,7 +186,6 @@ public final class TraitConfig {
 
     public static final class AutoDefensiveCounterConfig {
         public double charge_seconds = 3.0;
-        public double[] range = {20.0, 22.0, 24.0};
         public double[] cooldown_seconds = {11.0, 9.0, 7.0};
         public double no_target_refund_ratio = 0.60;
         public double armor_ignore_ratio = 0.75;

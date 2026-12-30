@@ -316,7 +316,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
         int focusW = innerW;
         int focusH = Math.max(27, areaY + areaH - focusY - 3);
         renderFocusStrip(g, font, config, data, focusX, focusY, focusW, focusH, mouseX, mouseY);
-        renderFeedbackToast(g, font, trayX, trayY + 2, trayW);
     }
 
     private void renderCompactLayout(TrulySideTabContext ctx, GuiGraphics g, Font font,
@@ -369,7 +368,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
         int focusW = rightW;
         int focusH = Math.max(27, baseY + areaH - focusY);
         renderFocusStrip(g, font, config, data, focusX, focusY, focusW, focusH, mouseX, mouseY);
-        renderFeedbackToast(g, font, trayX, trayY + 2, trayW);
     }
 
     private void renderHeroSkillSlots(GuiGraphics g, Font font, TraitConfig config, PetTraitData data,
@@ -483,8 +481,10 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
         boolean equipped = data.isTraitEquipped(def.id());
         boolean isMax = tier >= def.maxTier();
         int catWeight = data.getCategoryWeight(def.category(), config);
-        int reqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), tier + 1);
-        boolean weightOk = catWeight >= reqWeight;
+        int equipReqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), 1);
+        int upgradeReqWeight = config.attribute_training.category_unlock_nodes.requiredWeight(def.category(), tier + 1);
+        boolean equipWeightOk = catWeight >= equipReqWeight;
+        boolean upgradeWeightOk = catWeight >= upgradeReqWeight;
 
         // Right vertically stacked vanilla buttons (Equip on top, Upgrade on bottom)
         int btnW = 42;
@@ -575,14 +575,14 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
             }
         }
 
-        boolean canEquip = tier > 0 && weightOk;
+        boolean canEquip = tier > 0 && equipWeightOk;
         String equipLabel = equipped
                 ? Component.translatable("tbbf.ui.unequip").getString()
                 : Component.translatable("tbbf.ui.equip").getString();
         drawVanillaButton(g, font, equipBtnX, equipBtnY, equipBtnW, equipBtnH, equipLabel,
                 canEquip, isInRect(mouseX, mouseY, equipBtnX, equipBtnY, equipBtnW, equipBtnH));
 
-        boolean canUpgrade = !isMax && weightOk && (creative || canAffordAll);
+        boolean canUpgrade = !isMax && upgradeWeightOk && (creative || canAffordAll);
         String upLabel = isMax
                 ? Component.translatable("tbbf.ui.max").getString()
                 : (tier == 0 ? Component.translatable("tbbf.ui.unlock").getString()
@@ -632,26 +632,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
         g.drawString(font, cntStr, 0, 0, enough ? 0xFFFFFF : 0xFF5555, true);
         g.pose().popPose();
         costSlotRects.add(new CostSlotRect(entry, sx, sy, COST_SLOT_SIZE, owned, enough));
-    }
-
-    private static void renderFeedbackToast(GuiGraphics g, Font font, int bx, int by, int bw) {
-        String feedbackKey = ClientTraitCache.activeFeedbackKey();
-        if (feedbackKey.isEmpty()) return;
-        float scale = 0.80f;
-        int maxTextW = Math.max(24, Math.round((bw - 12) / scale));
-        String msg = ellipsize(font, Component.translatable(feedbackKey).getString(), maxTextW);
-        int pillW = Math.min(bw - 4, Math.round(font.width(msg) * scale) + 8);
-        int pillH = 11;
-        int px = bx + (bw - pillW) / 2;
-        int py = by;
-        g.pose().pushPose();
-        g.pose().translate(0, 0, 300);
-        g.fill(px, py, px + pillW, py + pillH, 0xE02A1212);
-        drawOutlineRect(g, px, py, pillW, pillH, 0xFFAA3333);
-        g.pose().translate(px + (pillW - font.width(msg) * scale) / 2f, py + (pillH - 8 * scale) / 2f, 1);
-        g.pose().scale(scale, scale, 1.0f);
-        g.drawString(font, msg, 0, 0, 0xFFFF7777, true);
-        g.pose().popPose();
     }
 
     private static void drawOutlineRect(GuiGraphics g, int x, int y, int w, int h, int color) {
@@ -966,9 +946,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
             addUpgradeDiff(lines, fromTier, "tbbf.upgrade.cooldown",
                     formatCompactNum(TraitConfig.pickTier(cfg.cooldown_seconds, fromTier)) + "s",
                     formatCompactNum(TraitConfig.pickTier(cfg.cooldown_seconds, toTier)) + "s");
-            addUpgradeDiff(lines, fromTier, "tbbf.upgrade.range",
-                    formatCompactNum(TraitConfig.pickTier(cfg.range, fromTier)) + blockUnit,
-                    formatCompactNum(TraitConfig.pickTier(cfg.range, toTier)) + blockUnit);
         } else if (id.endsWith(":short_burst_detonation")) {
             var cfg = config.short_burst_detonation;
             addUpgradeDiff(lines, fromTier, "tbbf.upgrade.burst",
@@ -1205,13 +1182,6 @@ public final class TraitsSideTabExtension implements TrulySideTabExtension {
 
     private static String traitDescKey(String id) {
         return "trait." + id.replace(':', '.') + ".desc";
-    }
-
-    private static String ellipsize(Font font, String text, int maxWidth) {
-        if (font.width(text) <= maxWidth) return text;
-        String dots = "...";
-        int target = Math.max(0, maxWidth - font.width(dots));
-        return font.plainSubstrByWidth(text, target) + dots;
     }
 
     private static String formatCompactNum(double v) {

@@ -4,10 +4,14 @@ import com.whidte.trulybattlebuddiesforever.config.TraitConfig;
 import com.whidte.trulybattlebuddiesforever.config.TraitConfigManager;
 import com.whidte.trulybattlebuddiesforever.data.PetTraitData;
 import com.whidte.trulybattlebuddiesforever.network.NetworkHandler;
+import com.whidte.trulybattlebuddiesforever.training.PetStatCapService;
+import com.whidte.trulybattlebuddiesforever.training.TraitMath;
 import com.whidte.trulybestfriends.api.client.TrulyBestFriendsClientApi;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 
@@ -29,6 +33,7 @@ public final class ClientTraitCache {
         TrulyBestFriendsClientApi.registerNonVisualUpdateKey(PetTraitData.ROOT_TAG);
         TrulyBestFriendsClientApi.registerAttributeRowOverlay(new TrainingAttributeRowOverlay());
         TrulyBestFriendsClientApi.registerSideTab(new TraitsSideTabExtension());
+        ClientFeedbackOverlay.register();
     }
 
     public static void applyRegistry(String configJson, String definitionsJson, Map<String, Double> caps) {
@@ -48,27 +53,51 @@ public final class ClientTraitCache {
         if (feedbackKey != null && !feedbackKey.isEmpty()) {
             lastFeedbackKey = feedbackKey;
             lastFeedbackUntilMs = System.currentTimeMillis() + 3000L;
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.screen == null) {
+                mc.gui.setOverlayMessage(Component.translatable(feedbackKey).withStyle(ChatFormatting.RED), false);
+            }
         }
     }
 
     public static double getPlayerCap(String attrId, TraitConfig.TrainableAttributeConfig attrCfg) {
-        if ("absolute_ceiling".equalsIgnoreCase(attrCfg.cap_source)) {
-            return attrCfg.absolute_ceiling;
-        }
-        return playerCaps.getOrDefault(attrId, attrCfg.min_cap_floor);
+        double baseCap = "absolute_ceiling".equalsIgnoreCase(attrCfg.cap_source)
+                ? attrCfg.absolute_ceiling
+                : playerCaps.getOrDefault(attrId, attrCfg.min_cap_floor);
+        return TraitMath.clampCapToRuntimeMax(baseCap, PetStatCapService.getRuntimeAttributeMaxValue(attrId));
     }
 
     public static PetTraitData getPetData(UUID petUuid, @Nullable CompoundTag petNbt) {
-        PetTraitData cached = PET_DATA.get(petUuid);
-        if (cached != null) return cached;
-        if (petNbt != null && petNbt.contains(PetTraitData.ROOT_TAG)) {
-            return PetTraitData.load(petNbt.getCompound(PetTraitData.ROOT_TAG));
+        PetTraitData cached = petUuid != null ? PET_DATA.get(petUuid) : null;
+        PetTraitData nbtData = (petNbt != null && petNbt.contains(PetTraitData.ROOT_TAG))
+                ? PetTraitData.load(petNbt.getCompound(PetTraitData.ROOT_TAG))
+                : null;
+        if (cached == null) {
+            return nbtData != null ? nbtData : new PetTraitData();
         }
-        return new PetTraitData();
+        if (nbtData == null) {
+            return cached;
+        }
+        if (cached.mutationSeq > nbtData.mutationSeq) {
+            return cached;
+        }
+        PET_DATA.remove(petUuid, cached);
+        return nbtData;
+    }
+
+    public static void clear() {
+        PET_DATA.clear();
+        playerCaps = Map.of();
+        lastFeedbackKey = "";
+        lastFeedbackUntilMs = 0L;
     }
 
     public static String activeFeedbackKey() {
         return System.currentTimeMillis() < lastFeedbackUntilMs ? lastFeedbackKey : "";
+    }
+
+    public static long activeFeedbackRemainingMs() {
+        return Math.max(0L, lastFeedbackUntilMs - System.currentTimeMillis());
     }
 
     public static void spawnCounterBeam(double fx, double fy, double fz, double tx, double ty, double tz) {

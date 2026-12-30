@@ -65,6 +65,19 @@ public final class PetAttributeModifierApplier {
         }
     }
 
+    public static boolean verifyTrainingModifierApplied(LivingEntity pet, String attrId,
+                                                        double expectedBonus, double beforeValue) {
+        if (pet == null || attrId == null || expectedBonus <= 1.0e-7) return false;
+        Holder<Attribute> holder = PetStatCapService.resolveAttribute(attrId);
+        if (holder == null) return false;
+        AttributeInstance inst = pet.getAttribute(holder);
+        if (inst == null) return false;
+        AttributeModifier mod = inst.getModifier(trainingModifierId(attrId));
+        if (mod == null || Math.abs(mod.amount() - expectedBonus) > 1.0e-5) return false;
+        if (Double.isNaN(beforeValue)) return true;
+        return inst.getValue() > beforeValue + 1.0e-6;
+    }
+
     public static void syncTraitPassiveModifiers(LivingEntity pet, PetTraitData data, PetTraitData.RuntimeState runtime) {
         TraitConfig config = TraitConfigManager.get();
         boolean active = !PetStatCapService.isEntityBlacklisted(pet, null);
@@ -143,7 +156,10 @@ public final class PetAttributeModifierApplier {
         clearLegacyAbsorptionShield(pet);
 
         // 5. Datapack custom attribute_modifier traits
-        CustomTraitEffectEngine.syncCustomAttributeModifiers(pet, data, runtime, active);
+        boolean customDataChanged = CustomTraitEffectEngine.syncCustomAttributeModifiers(pet, data, active);
+        if (customDataChanged) {
+            PetRuntimeCache.writeData(pet, data);
+        }
     }
 
     public static void clearLegacyAbsorptionShield(LivingEntity pet) {
@@ -164,7 +180,8 @@ public final class PetAttributeModifierApplier {
         AttributeInstance toughnessInst = pet.getAttribute(Attributes.ARMOR_TOUGHNESS);
         if (toughnessInst == null) return;
         double clamped = Math.max(0.0, bonus);
-        if (runtime == null || Double.isNaN(runtime.lastAppliedToughness)
+        boolean hasStaleZero = clamped <= 1.0e-5 && toughnessInst.getModifier(TRAIT_TOUGHNESS_ID) != null;
+        if (runtime == null || hasStaleZero || Double.isNaN(runtime.lastAppliedToughness)
                 || Math.abs(clamped - runtime.lastAppliedToughness) > 1.0e-4) {
             toughnessInst.removeModifier(TRAIT_TOUGHNESS_ID);
             if (clamped > 1.0e-5) {

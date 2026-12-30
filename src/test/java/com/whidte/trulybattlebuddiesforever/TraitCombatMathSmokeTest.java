@@ -278,6 +278,52 @@ public final class TraitCombatMathSmokeTest {
                 && dsLoaded.deathSaveLastDayTime == 56789L,
                 "Death save fields must round-trip through NBT");
 
+        // 12. Persisted appliedCustomAttributes, mutationSeq & mergeFromNewerSnapshot
+        PetTraitData liveMerge = new PetTraitData();
+        liveMerge.mutationSeq = 2L;
+        liveMerge.toughnessShieldApplied = 7.5;
+        liveMerge.equippedTraits.put("attack", "mypack:custom_atk");
+        liveMerge.appliedCustomAttributes.put("mod_old", "minecraft:generic.attack_damage");
+        liveMerge.trainedSteps.put("minecraft:generic.max_health", 1);
+        liveMerge.trainedBonus.put("minecraft:generic.max_health", 2.0);
+
+        PetTraitData roundTrippedMerge = PetTraitData.load(liveMerge.save());
+        require(roundTrippedMerge.mutationSeq == 2L
+                && "minecraft:generic.attack_damage".equals(roundTrippedMerge.appliedCustomAttributes.get("mod_old")),
+                "appliedCustomAttributes and mutationSeq must round-trip through NBT");
+
+        PetTraitData olderSnap = new PetTraitData();
+        olderSnap.mutationSeq = 2L;
+        olderSnap.equippedTraits.clear();
+        require(!liveMerge.mergeFromNewerSnapshot(olderSnap), "Equal mutationSeq snapshot must not overwrite live data");
+
+        PetTraitData newerSnap = new PetTraitData();
+        newerSnap.mutationSeq = 3L;
+        newerSnap.appliedCustomAttributes.put("mod_snap", "minecraft:generic.armor");
+        newerSnap.trainedSteps.put("minecraft:generic.max_health", 2);
+        newerSnap.trainedBonus.put("minecraft:generic.max_health", 4.0);
+        require(liveMerge.mergeFromNewerSnapshot(newerSnap), "Newer snapshot must merge into live data");
+        require(liveMerge.mutationSeq == 3L && liveMerge.equippedTraits.isEmpty(),
+                "Newer snapshot must update mutationSeq and equippedTraits");
+        require(liveMerge.trainedSteps.get("minecraft:generic.max_health") == 2
+                && Math.abs(liveMerge.trainedBonus.get("minecraft:generic.max_health") - 4.0) < 1e-6,
+                "Newer snapshot must update training progress");
+        require(Math.abs(liveMerge.toughnessShieldApplied - 7.5) < 1e-6,
+                "mergeFromNewerSnapshot must preserve physical toughnessShieldApplied");
+        require(liveMerge.appliedCustomAttributes.containsKey("mod_old")
+                && liveMerge.appliedCustomAttributes.containsKey("mod_snap"),
+                "mergeFromNewerSnapshot must union appliedCustomAttributes so stale modifiers get swept");
+
+        // 13. PetTraitData.matchesEffect matches suffix & guards null/empty
+        require(PetTraitData.matchesEffect("trulybattlebuddiesforever:absorption_shield", ":absorption_shield"),
+                "matchesEffect must match built-in suffix");
+        require(!PetTraitData.matchesEffect(null, ":absorption_shield"),
+                "matchesEffect must return false for null traitId");
+        require(!PetTraitData.matchesEffect("", ":absorption_shield"),
+                "matchesEffect must return false for empty traitId");
+        require(!PetTraitData.matchesEffect("mypack:unknown_trait", ":absorption_shield"),
+                "matchesEffect must return false for non-matching unknown traitId");
+
         System.out.println("TraitCombatMathSmokeTest: passed");
     }
 

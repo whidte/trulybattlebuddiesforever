@@ -28,6 +28,8 @@ public final class PetTraitData {
     public final Map<String, Double> trainedBonus = new LinkedHashMap<>();
     public final Map<String, Integer> unlockedTiers = new LinkedHashMap<>();
     public final Map<String, String> equippedTraits = new LinkedHashMap<>();
+    public final Map<String, String> appliedCustomAttributes = new LinkedHashMap<>();
+    public long mutationSeq;
 
     public int toughnessShieldBreakCooldownTicks;
     public double toughnessShieldDamageTaken;
@@ -73,6 +75,21 @@ public final class PetTraitData {
         }
         tag.put("EquippedTraits", equipTag);
 
+        if (!appliedCustomAttributes.isEmpty()) {
+            CompoundTag customAttrTag = new CompoundTag();
+            for (var e : appliedCustomAttributes.entrySet()) {
+                if (e.getKey() != null && !e.getKey().isEmpty() && e.getValue() != null && !e.getValue().isEmpty()) {
+                    customAttrTag.putString(e.getKey(), e.getValue());
+                }
+            }
+            if (!customAttrTag.isEmpty()) {
+                tag.put("AppliedCustomAttrs", customAttrTag);
+            }
+        }
+        if (mutationSeq > 0L) {
+            tag.putLong("MutationSeq", mutationSeq);
+        }
+
         tag.putInt("ToughnessShieldBreakCd", toughnessShieldBreakCooldownTicks);
         tag.putDouble("ToughnessShieldDmg", toughnessShieldDamageTaken);
         tag.putDouble("ToughnessShieldApplied", toughnessShieldApplied);
@@ -114,6 +131,17 @@ public final class PetTraitData {
         for (String key : equipTag.getAllKeys()) {
             String val = equipTag.getString(key);
             if (!val.isEmpty()) data.equippedTraits.put(key, val);
+        }
+
+        if (tag.contains("AppliedCustomAttrs")) {
+            CompoundTag customAttrTag = tag.getCompound("AppliedCustomAttrs");
+            for (String key : customAttrTag.getAllKeys()) {
+                String val = customAttrTag.getString(key);
+                if (!val.isEmpty()) data.appliedCustomAttributes.put(key, val);
+            }
+        }
+        if (tag.contains("MutationSeq")) {
+            data.mutationSeq = Math.max(0L, tag.getLong("MutationSeq"));
         }
 
         data.toughnessShieldBreakCooldownTicks = Math.max(0, tag.getInt("ToughnessShieldBreakCd"));
@@ -171,6 +199,28 @@ public final class PetTraitData {
         return 0;
     }
 
+    public boolean mergeFromNewerSnapshot(@Nullable PetTraitData snapshot) {
+        if (snapshot == null || snapshot.mutationSeq <= this.mutationSeq) {
+            return false;
+        }
+        this.trainedSteps.clear();
+        this.trainedSteps.putAll(snapshot.trainedSteps);
+        this.trainedBonus.clear();
+        this.trainedBonus.putAll(snapshot.trainedBonus);
+        this.unlockedTiers.clear();
+        this.unlockedTiers.putAll(snapshot.unlockedTiers);
+        this.equippedTraits.clear();
+        this.equippedTraits.putAll(snapshot.equippedTraits);
+        this.appliedCustomAttributes.putAll(snapshot.appliedCustomAttributes);
+        this.lastRegenGameTick = snapshot.lastRegenGameTick;
+        this.lastSwitchGameTick = snapshot.lastSwitchGameTick;
+        this.deathSaveCharges = snapshot.deathSaveCharges;
+        this.deathSaveAccumTicks = snapshot.deathSaveAccumTicks;
+        this.deathSaveLastDayTime = snapshot.deathSaveLastDayTime;
+        this.mutationSeq = snapshot.mutationSeq;
+        return true;
+    }
+
     public Map<String, Integer> computeCategoryWeights(TraitConfig config) {
         Map<String, Integer> weights = new LinkedHashMap<>();
         for (String cat : config.system.default_categories) {
@@ -220,29 +270,39 @@ public final class PetTraitData {
     }
 
     /**
+     * Checks whether a trait ID matches a built-in effect suffix either by ID or by its datapack effectType.
+     */
+    public static boolean matchesEffect(@Nullable String traitId, String suffix) {
+        if (traitId == null || traitId.isEmpty() || suffix == null || suffix.isEmpty()) return false;
+        if (traitId.endsWith(suffix)) return true;
+        PetTraitDefinition def = PetTraitManager.get(traitId);
+        return def != null && def.effectType().endsWith(suffix);
+    }
+
+    /**
      * Anti-exploit switch logic: switching out cancels active charging/recording without refunding cooldowns,
      * preserves all cooldown timers and remaining nine-linked rings count.
      */
     public void onUnequipTrait(String traitId, @Nullable RuntimeState runtime) {
-        if (traitId.endsWith(":nine_linked_rings")) {
+        if (matchesEffect(traitId, ":nine_linked_rings")) {
             ringDamageAccum = 0.0;
             return;
         }
         if (runtime == null) return;
-        if (traitId.endsWith(":auto_defensive_counter")) {
+        if (matchesEffect(traitId, ":auto_defensive_counter")) {
             runtime.accumulatedCharge = 0.0;
             runtime.hitCount = 0;
             runtime.attackerStack.clear();
             runtime.counterTicks = 0;
             runtime.counterState = counterCooldownTicks > 0 ? CounterState.COOLDOWN : CounterState.IDLE;
-        } else if (traitId.endsWith(":lifesteal")) {
+        } else if (matchesEffect(traitId, ":lifesteal")) {
             runtime.pendingLifestealHeal = 0.0;
         }
     }
 
     public void onEquipTrait(String traitId, @Nullable RuntimeState runtime) {
         if (runtime == null) return;
-        if (traitId.endsWith(":auto_defensive_counter")) {
+        if (matchesEffect(traitId, ":auto_defensive_counter")) {
             runtime.counterState = counterCooldownTicks > 0 ? CounterState.COOLDOWN : CounterState.IDLE;
             runtime.counterTicks = 0;
             runtime.accumulatedCharge = 0.0;
@@ -268,7 +328,6 @@ public final class PetTraitData {
         public record DamageTypeSample(long gameTick, Holder<DamageType> damageType, double amount) {}
         public final Deque<DamageTypeSample> recentDamageSamples = new ArrayDeque<>();
         public final Map<String, Long> customEffectReadyTick = new LinkedHashMap<>();
-        public final Map<String, String> appliedCustomAttributes = new LinkedHashMap<>();
 
         public void markCombatActivity(long now, PetTraitData data, TraitConfig config) {
             if (combatStartGameTick < 0L || !data.isInCombat(now, config)) {

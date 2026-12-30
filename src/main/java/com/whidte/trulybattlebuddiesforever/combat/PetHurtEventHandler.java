@@ -89,11 +89,16 @@ public final class PetHurtEventHandler {
         }
 
         int maxCharges = TraitMath.computeDeathSaveMaxCharges(config, tier);
+        int prevCharges = data.deathSaveCharges;
+        long prevAccum = data.deathSaveAccumTicks;
+        long prevLastDay = data.deathSaveLastDayTime;
+        long prevSeq = data.mutationSeq;
         data.deathSaveCharges = Math.max(0, data.deathSaveCharges - 1);
         if (data.deathSaveLastDayTime < 0L) {
             data.deathSaveAccumTicks = 0L;
             data.deathSaveLastDayTime = nowDayTime;
         }
+        data.mutationSeq++;
         PetRuntimeCache.writeData(pet, data);
 
         float surviveHp = (float) Math.min(pet.getMaxHealth(), Math.max(1.0, config.thou_shalt_not_die.survive_health));
@@ -122,21 +127,27 @@ public final class PetHurtEventHandler {
         pet.stopRiding();
 
         boolean saved = RecallPetPacket.savePetToDisk(ownerUuid, pet, level);
-        if (saved) {
-            level.playSound(null, px, py, pz, SoundEvents.TOTEM_USE, SoundSource.NEUTRAL, 0.7f, 1.0f);
-            level.playSound(null, px, py, pz, SoundEvents.ENDERMAN_TELEPORT, SoundSource.NEUTRAL, 0.7f, 1.1f);
-            level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, px, py, pz, 24, 0.35, 0.45, 0.35, 0.25);
-            level.sendParticles(ParticleTypes.PORTAL, px, py, pz, 20, 0.3, 0.4, 0.3, 0.15);
-            pet.discard();
+        if (!saved) {
+            data.deathSaveCharges = prevCharges;
+            data.deathSaveAccumTicks = prevAccum;
+            data.deathSaveLastDayTime = prevLastDay;
+            data.mutationSeq = prevSeq;
+            PetRuntimeCache.writeData(pet, data);
+            return false;
+        }
+        level.playSound(null, px, py, pz, SoundEvents.TOTEM_USE, SoundSource.NEUTRAL, 0.7f, 1.0f);
+        level.playSound(null, px, py, pz, SoundEvents.ENDERMAN_TELEPORT, SoundSource.NEUTRAL, 0.7f, 1.1f);
+        level.sendParticles(ParticleTypes.TOTEM_OF_UNDYING, px, py, pz, 24, 0.35, 0.45, 0.35, 0.25);
+        level.sendParticles(ParticleTypes.PORTAL, px, py, pz, 20, 0.3, 0.4, 0.3, 0.15);
+        pet.discard();
 
-            ServerPlayer owner = level.getServer().getPlayerList().getPlayer(ownerUuid);
-            if (owner != null) {
-                NetworkHandler.sendPetDataToPlayer(owner, pet.getUUID(), data, "");
-                owner.sendSystemMessage(Component.translatable(
-                        "tbbf.msg.thou_shalt_not_die_triggered",
-                        petName, data.deathSaveCharges, maxCharges)
-                        .withStyle(ChatFormatting.GOLD));
-            }
+        ServerPlayer owner = level.getServer().getPlayerList().getPlayer(ownerUuid);
+        if (owner != null) {
+            NetworkHandler.sendPetDataToPlayer(owner, pet.getUUID(), data, "");
+            owner.sendSystemMessage(Component.translatable(
+                    "tbbf.msg.thou_shalt_not_die_triggered",
+                    petName, data.deathSaveCharges, maxCharges)
+                    .withStyle(ChatFormatting.GOLD));
         }
         return true;
     }

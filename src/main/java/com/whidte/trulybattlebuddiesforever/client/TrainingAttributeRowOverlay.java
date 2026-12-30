@@ -122,8 +122,7 @@ public final class TrainingAttributeRowOverlay implements PetAttributeRowOverlay
         if (PetStatCapService.isEntityBlacklisted(ctx.previewEntity(), ctx.petNbt())) return null;
         TraitConfig.TrainableAttributeConfig cfg = findConfig(ctx.attributeId());
         if (cfg == null) return null;
-        if (PetStatCapService.requiresExistingAttribute(cfg)
-                && !PetStatCapService.hasAttribute(ctx.previewEntity(), ctx.petNbt(), cfg.attribute)) {
+        if (!PetStatCapService.hasAttribute(ctx.previewEntity(), ctx.petNbt(), cfg.attribute)) {
             return null;
         }
         Player player = Minecraft.getInstance().player;
