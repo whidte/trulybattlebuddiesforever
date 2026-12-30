@@ -186,9 +186,8 @@ public class TrulyBattleBuddiesForever {
     @SubscribeEvent
     public void onPetRestored(PetRestoredEvent event) {
         LivingEntity pet = event.getEntity();
+        syncPetFromNewerSnapshotAndApply(event.getLevel(), event.getOwnerUuid(), pet);
         PetTraitData data = PetRuntimeCache.readData(pet);
-        PetTraitData.RuntimeState rt = PetRuntimeCache.get(pet.getUUID());
-        PetAttributeModifierApplier.syncAll(pet, data, rt);
         if (!PetStatCapService.isEntityBlacklisted(pet, null)) {
             int regenTier = data.getEquippedTier(MOD_ID + ":absorption_shield");
             if (regenTier > 0) {
@@ -241,39 +240,43 @@ public class TrulyBattleBuddiesForever {
                 client.put(PetTraitData.ROOT_TAG, traitTag.copy());
 
                 var server = event.getViewer() != null ? event.getViewer().getServer() : null;
-                if (server != null
-                        && !PetDeathState.isDeadSnapshot(src)
-                        && !PetStatCapService.isEntityBlacklisted(null, src)) {
+                if (server != null && !PetStatCapService.isEntityBlacklisted(null, src)) {
                     PetTraitData data = PetTraitData.load(traitTag);
-                    int saveTier = data.getEquippedTier(MOD_ID + ":thou_shalt_not_die");
-                    if (saveTier > 0) {
-                        long nowDayTime = server.overworld().getDayTime();
-                        TraitMath.DeathSaveChargeUpdate upd = TraitMath.computeDeathSaveChargeUpdate(
-                                TraitConfigManager.get(), saveTier, data.deathSaveCharges, data.deathSaveAccumTicks,
-                                data.deathSaveLastDayTime, nowDayTime);
-                        if (upd.changed()) {
-                            CompoundTag clientTraitTag = traitTag.copy();
-                            clientTraitTag.putInt("DeathSaveCharges", upd.charges());
-                            clientTraitTag.putLong("DeathSaveAccumTicks", upd.accumTicks());
-                            clientTraitTag.putLong("DeathSaveLastDayTime", upd.lastDayTime());
-                            client.put(PetTraitData.ROOT_TAG, clientTraitTag);
-                        }
+                    boolean offlineOrRecalled = src.getBoolean("Recalled")
+                            || TrulyBestFriendsApi.findLoadedPet(server, event.getPetUuid()) == null;
+                    if (offlineOrRecalled) {
+                        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(src, client, data);
                     }
-                    if (src.getBoolean("Recalled")
-                            || TrulyBestFriendsApi.findLoadedPet(server, event.getPetUuid()) == null) {
-                        int regenTier = data.getEquippedTier(MOD_ID + ":absorption_shield");
-                        if (regenTier > 0 && data.lastRegenGameTick >= 0L) {
-                            float curHp = PetIOUtil.healthFrom(client);
-                            float maxHp = Math.max(curHp, PetIOUtil.maxHealthFrom(client));
-                            if (curHp > 0.0F && curHp < maxHp) {
-                                long now = server.overworld().getGameTime();
-                                TraitMath.OfflineRegenResult regen = TraitMath.computeElapsedRegen(
-                                        TraitConfigManager.get(), regenTier, maxHp,
-                                        data.lastRegenGameTick, now);
-                                if (regen.healAmount() > 1.0e-5) {
-                                    client.putFloat("Health", Math.min(maxHp, curHp + (float) regen.healAmount()));
-                                    if (maxHp > 0.0F) {
-                                        client.putFloat("MaxHealth", maxHp);
+                    if (!PetDeathState.isDeadSnapshot(src)) {
+                        int saveTier = data.getEquippedTier(MOD_ID + ":thou_shalt_not_die");
+                        if (saveTier > 0) {
+                            long nowDayTime = server.overworld().getDayTime();
+                            TraitMath.DeathSaveChargeUpdate upd = TraitMath.computeDeathSaveChargeUpdate(
+                                    TraitConfigManager.get(), saveTier, data.deathSaveCharges, data.deathSaveAccumTicks,
+                                    data.deathSaveLastDayTime, nowDayTime);
+                            if (upd.changed()) {
+                                CompoundTag clientTraitTag = traitTag.copy();
+                                clientTraitTag.putInt("DeathSaveCharges", upd.charges());
+                                clientTraitTag.putLong("DeathSaveAccumTicks", upd.accumTicks());
+                                clientTraitTag.putLong("DeathSaveLastDayTime", upd.lastDayTime());
+                                client.put(PetTraitData.ROOT_TAG, clientTraitTag);
+                            }
+                        }
+                        if (offlineOrRecalled) {
+                            int regenTier = data.getEquippedTier(MOD_ID + ":absorption_shield");
+                            if (regenTier > 0 && data.lastRegenGameTick >= 0L) {
+                                float curHp = PetIOUtil.healthFrom(client);
+                                float maxHp = Math.max(curHp, PetIOUtil.maxHealthFrom(client));
+                                if (curHp > 0.0F && curHp < maxHp) {
+                                    long now = server.overworld().getGameTime();
+                                    TraitMath.OfflineRegenResult regen = TraitMath.computeElapsedRegen(
+                                            TraitConfigManager.get(), regenTier, maxHp,
+                                            data.lastRegenGameTick, now);
+                                    if (regen.healAmount() > 1.0e-5) {
+                                        client.putFloat("Health", Math.min(maxHp, curHp + (float) regen.healAmount()));
+                                        if (maxHp > 0.0F) {
+                                            client.putFloat("MaxHealth", maxHp);
+                                        }
                                     }
                                 }
                             }
@@ -314,7 +317,30 @@ public class TrulyBattleBuddiesForever {
         }
     }
 
-    @SubscribeEvent
+    private static void syncPetFromNewerSnapshotAndApply(ServerLevel level, UUID ownerUuid, LivingEntity pet) {
+        if (level == null || level.getServer() == null || ownerUuid == null || pet == null) return;
+        var snapshotOpt = TrulyBestFriendsApi.readPetSnapshot(level.getServer(), ownerUuid, pet.getUUID());
+        if (snapshotOpt.isEmpty() && !TrulyBestFriendsApi.isTrackedOwnedPet(pet, ownerUuid)) return;
+
+        PetTraitData liveData = PetRuntimeCache.readData(pet);
+        if (snapshotOpt.isPresent()) {
+            CompoundTag snap = snapshotOpt.get();
+            if (PetDeathState.isDeadSnapshot(snap)) return;
+            if (snap.contains(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY)) {
+                CompoundTag persistent = snap.getCompound(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY);
+                if (persistent.contains(PetTraitData.ROOT_TAG)) {
+                    PetTraitData snapData = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
+                    if (liveData.mergeFromNewerSnapshot(snapData)) {
+                        PetRuntimeCache.writeData(pet, liveData);
+                    }
+                }
+            }
+        }
+        PetAttributeModifierApplier.syncAllWithOfflineHealthGain(
+                pet, liveData, PetRuntimeCache.get(pet.getUUID()));
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onEntityJoinLevel(EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide()
                 || !(event.getLevel() instanceof ServerLevel level)
@@ -322,27 +348,10 @@ public class TrulyBattleBuddiesForever {
             return;
         }
         if (!(event.getEntity() instanceof LivingEntity pet)) return;
-        level.getServer().execute(() -> {
-            if (pet.isRemoved() || !pet.isAlive()) return;
-            UUID ownerUuid = TrulyBestFriendsApi.getPetOwnerUuid(pet);
-            if (ownerUuid == null || !TrulyBestFriendsApi.isTrackedOwnedPet(pet, ownerUuid)) return;
-            PetTraitData liveData = PetRuntimeCache.readData(pet);
-            var snapshotOpt = TrulyBestFriendsApi.readPetSnapshot(level.getServer(), ownerUuid, pet.getUUID());
-            if (snapshotOpt.isPresent()) {
-                CompoundTag snap = snapshotOpt.get();
-                if (snap.contains(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY)) {
-                    CompoundTag persistent = snap.getCompound(TrulyBestFriendsApi.ENTITY_PERSISTENT_DATA_KEY);
-                    if (persistent.contains(PetTraitData.ROOT_TAG)) {
-                        PetTraitData snapData = PetTraitData.load(persistent.getCompound(PetTraitData.ROOT_TAG));
-                        if (liveData.mergeFromNewerSnapshot(snapData)) {
-                            PetRuntimeCache.writeData(pet, liveData);
-                        }
-                    }
-                }
-            }
-            PetTraitData.RuntimeState rt = PetRuntimeCache.get(pet.getUUID());
-            PetAttributeModifierApplier.syncAll(pet, liveData, rt);
-        });
+        if (pet.isRemoved() || !pet.isAlive()) return;
+        UUID ownerUuid = TrulyBestFriendsApi.getPetOwnerUuid(pet);
+        if (ownerUuid == null) return;
+        syncPetFromNewerSnapshotAndApply(level, ownerUuid, pet);
     }
 
     @SubscribeEvent

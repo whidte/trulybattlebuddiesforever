@@ -7,7 +7,10 @@ import com.whidte.trulybattlebuddiesforever.config.TraitConfigManager;
 import com.whidte.trulybattlebuddiesforever.data.PetTraitData;
 import net.minecraft.nbt.CompoundTag;
 import com.whidte.trulybattlebuddiesforever.registry.PetTraitDefinition;
+import com.whidte.trulybattlebuddiesforever.training.PetAttributeModifierApplier;
 import com.whidte.trulybattlebuddiesforever.training.TraitMath;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 
 public final class TraitCombatMathSmokeTest {
     public static void main(String[] args) {
@@ -74,6 +77,66 @@ public final class TraitCombatMathSmokeTest {
         oocRt.ticksSinceLastHurt = 160;
         require(!loaded.isOutOfCombatFor(259L, oocRt, 8.0), "Not OOC when now - lastCombat < 160");
         require(loaded.isOutOfCombatFor(260L, oocRt, 8.0), "OOC when both timers >= 160");
+
+        // 1b-regen. armor_to_toughness periodic regen (+1.0 every 20 ticks while unbroken & below cap)
+        require(cfg.armor_to_toughness.regen_interval_ticks == 20, "Default regen_interval_ticks must be 20");
+        require(Math.abs(cfg.armor_to_toughness.regen_amount - 1.0) < 1e-6, "Default regen_amount must be 1.0");
+        require(legacyCfg.armor_to_toughness.regen_interval_ticks == 20
+                && Math.abs(legacyCfg.armor_to_toughness.regen_amount - 1.0) < 1e-6,
+                "Legacy armor_to_toughness JSON must default regen_interval_ticks=20, regen_amount=1.0");
+
+        int ticks = 0;
+        double dmgTaken = 3.5;
+        for (int i = 1; i <= 19; i++) {
+            var r = TraitMath.tickToughnessShieldRegen(cfg, 10.0, dmgTaken, 0, ticks);
+            require(!r.regenerated() && Math.abs(r.newDamageTaken() - 3.5) < 1e-6 && r.newRegenTicks() == i,
+                    "Tick " + i + " must not regen shield yet");
+            ticks = r.newRegenTicks();
+        }
+        var r20 = TraitMath.tickToughnessShieldRegen(cfg, 10.0, dmgTaken, 0, ticks);
+        require(r20.regenerated() && Math.abs(r20.newDamageTaken() - 2.5) < 1e-6 && r20.newRegenTicks() == 0,
+                "Tick 20 must regen 1.0 shield (damageTaken 3.5 -> 2.5) and reset timer");
+        require(Math.abs(TraitMath.computeActiveToughnessShield(10.0, r20.newDamageTaken(), 0) - 7.5) < 1e-6,
+                "Active shield & toughness must rise from 6.5 to 7.5 after regen");
+
+        // Non-breaking damage mid-cycle preserves timer and heals on tick 20
+        var rMid = TraitMath.tickToughnessShieldRegen(cfg, 10.0, 5.0, 0, 19);
+        require(rMid.regenerated() && Math.abs(rMid.newDamageTaken() - 4.0) < 1e-6 && rMid.newRegenTicks() == 0,
+                "Mid-cycle non-breaking hit must keep timer and regen on tick 20");
+
+        // Partial remainder clamps cleanly to 0.0 (never exceeds cap)
+        var rClamp = TraitMath.tickToughnessShieldRegen(cfg, 10.0, 0.4, 0, 19);
+        require(rClamp.regenerated() && rClamp.newDamageTaken() == 0.0 && rClamp.newRegenTicks() == 0,
+                "Partial remainder must clamp damageTaken to 0.0");
+
+        // Full shield does not tick timer
+        var rFull = TraitMath.tickToughnessShieldRegen(cfg, 10.0, 0.0, 0, 12);
+        require(!rFull.regenerated() && rFull.newRegenTicks() == 0,
+                "Full shield must reset regen timer to 0");
+
+        // Break cooldown blocks regen and resets timer
+        var rCd = TraitMath.tickToughnessShieldRegen(cfg, 10.0, 10.0, 100, 15);
+        require(!rCd.regenerated() && Math.abs(rCd.newDamageTaken() - 10.0) < 1e-6 && rCd.newRegenTicks() == 0,
+                "Break cooldown must block regen and reset timer to 0");
+
+        // Temporary armor drop making active shield 0 blocks regen and resets timer
+        var rZeroActive = TraitMath.tickToughnessShieldRegen(cfg, 4.0, 5.0, 0, 15);
+        require(!rZeroActive.regenerated() && Math.abs(rZeroActive.newDamageTaken() - 5.0) < 1e-6
+                && rZeroActive.newRegenTicks() == 0,
+                "Armor drop leaving active shield at 0 must block regen and reset timer");
+
+        // regen_amount = 0 disables regen cleanly
+        TraitConfig zeroRegenCfg = new TraitConfig();
+        zeroRegenCfg.armor_to_toughness.regen_amount = 0.0;
+        var rDisabled = TraitMath.tickToughnessShieldRegen(zeroRegenCfg, 10.0, 3.5, 0, 19);
+        require(!rDisabled.regenerated() && rDisabled.newRegenTicks() == 0,
+                "regen_amount=0 must disable periodic regen");
+
+        // Unequip resets runtime regen timer
+        oocRt.toughnessShieldRegenTicks = 14;
+        loaded.onUnequipTrait("trulybattlebuddiesforever:armor_to_toughness", oocRt);
+        require(oocRt.toughnessShieldRegenTicks == 0,
+                "Unequipping armor_to_toughness must reset toughnessShieldRegenTicks");
 
         // 1c. Persistent Regeneration (Scheme B: 1 + 1% effective HP every 50/35/25t, offline catch-up)
         require(Math.abs(cfg.absorption_shield.flat_amount - 1.0) < 1e-6, "Regen flat_amount must be 1.0");
@@ -323,6 +386,93 @@ public final class TraitCombatMathSmokeTest {
                 "matchesEffect must return false for empty traitId");
         require(!PetTraitData.matchesEffect("mypack:unknown_trait", ":absorption_shield"),
                 "matchesEffect must return false for non-matching unknown traitId");
+
+        // 14. Offline training projection into client NBT (idempotency, delta HP heal, dead pet, multipliers)
+        CompoundTag src = new CompoundTag();
+        src.putFloat("Health", 20.0f);
+        src.putFloat("MaxHealth", 20.0f);
+        ListTag vanillaAttrs = new ListTag();
+        CompoundTag mhAttr = new CompoundTag();
+        mhAttr.putString("id", "minecraft:generic.max_health");
+        mhAttr.putDouble("base", 20.0);
+        vanillaAttrs.add(mhAttr);
+        CompoundTag arAttr = new CompoundTag();
+        arAttr.putString("id", "minecraft:generic.armor");
+        arAttr.putDouble("base", 4.0);
+        vanillaAttrs.add(arAttr);
+        src.put("attributes", vanillaAttrs);
+
+        CompoundTag tbfAttrs = new CompoundTag();
+        tbfAttrs.putDouble("max_health", 20.0);
+        tbfAttrs.putDouble("armor", 4.0);
+        src.put("TBF_Attributes", tbfAttrs);
+
+        CompoundTag tbfDetails = new CompoundTag();
+        CompoundTag mhDetail = new CompoundTag();
+        mhDetail.putDouble("base", 20.0);
+        tbfDetails.put("max_health", mhDetail);
+        CompoundTag arDetail = new CompoundTag();
+        arDetail.putDouble("base", 4.0);
+        tbfDetails.put("armor", arDetail);
+        src.put("TBF_AttributeDetails", tbfDetails);
+
+        CompoundTag client = src.copy();
+        PetTraitData offData = new PetTraitData();
+        offData.trainedBonus.put("minecraft:generic.max_health", 4.0);
+        offData.trainedBonus.put("minecraft:generic.armor", 2.0);
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(src, client, offData);
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(src, client, offData);
+
+        require(Math.abs(src.getCompound("TBF_Attributes").getDouble("max_health") - 20.0) < 1e-6,
+                "Source snapshot must not be mutated");
+        require(Math.abs(client.getCompound("TBF_Attributes").getDouble("max_health") - 24.0) < 1e-6,
+                "Projected max_health must be 24.0");
+        require(Math.abs(client.getFloat("MaxHealth") - 24.0f) < 1e-4f
+                && Math.abs(client.getFloat("Health") - 24.0f) < 1e-4f,
+                "Projected MaxHealth and Health must rise to 24.0");
+        require(Math.abs(client.getCompound("TBF_Attributes").getDouble("armor") - 6.0) < 1e-6,
+                "Projected armor must be 6.0");
+        ListTag mhMods = client.getCompound("TBF_AttributeDetails").getCompound("max_health")
+                .getList("modifiers", Tag.TAG_COMPOUND);
+        require(mhMods.size() == 1 && Math.abs(mhMods.getCompound(0).getDouble("amount") - 4.0) < 1e-6,
+                "Repeated projection must be idempotent with 1 training modifier");
+
+        // Hurt pet with already-applied 4.0 bonus: no free heal when unchanged, +2.0 when raised to 6.0
+        CompoundTag hurtSrc = client.copy();
+        hurtSrc.putFloat("Health", 10.0f);
+        CompoundTag hurtClientSame = hurtSrc.copy();
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(hurtSrc, hurtClientSame, offData);
+        require(Math.abs(hurtClientSame.getFloat("Health") - 10.0f) < 1e-4f,
+                "Unchanged trained bonus must not grant free heal");
+        offData.trainedBonus.put("minecraft:generic.max_health", 6.0);
+        CompoundTag hurtClientUp = hurtSrc.copy();
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(hurtSrc, hurtClientUp, offData);
+        require(Math.abs(hurtClientUp.getFloat("MaxHealth") - 26.0f) < 1e-4f
+                && Math.abs(hurtClientUp.getFloat("Health") - 12.0f) < 1e-4f,
+                "Increasing bonus 4 -> 6 must heal only +2.0 delta");
+
+        // Dead pet: MaxHealth updates while Health stays 0
+        CompoundTag deadSrc = src.copy();
+        deadSrc.putFloat("Health", 0.0f);
+        CompoundTag deadClient = deadSrc.copy();
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(deadSrc, deadClient, offData);
+        require(Math.abs(deadClient.getFloat("MaxHealth") - 26.0f) < 1e-4f
+                && deadClient.getFloat("Health") == 0.0f,
+                "Dead pet must update MaxHealth while keeping Health at 0");
+
+        // Non-training multiplier modifier preserved: (4 + 2) * 1.5 = 9.0
+        CompoundTag multSrc = src.copy();
+        ListTag arMods = new ListTag();
+        CompoundTag multMod = new CompoundTag();
+        multMod.putString("name", "test:armor_mult");
+        multMod.putByte("op", (byte) 1);
+        multMod.putDouble("amount", 0.5);
+        arMods.add(multMod);
+        multSrc.getCompound("TBF_AttributeDetails").getCompound("armor").put("modifiers", arMods);
+        CompoundTag multClient = multSrc.copy();
+        PetAttributeModifierApplier.projectOfflineTrainingToClientNbt(multSrc, multClient, offData);
+        require(Math.abs(multClient.getCompound("TBF_Attributes").getDouble("armor") - 9.0) < 1e-6,
+                "Projection must preserve existing multiplier modifiers: (4 + 2) * 1.5 = 9.0");
 
         System.out.println("TraitCombatMathSmokeTest: passed");
     }

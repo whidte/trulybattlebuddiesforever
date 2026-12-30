@@ -106,6 +106,7 @@ public final class PetCombatTickHandler {
             // Break cooldown just expired -> restore full shield & toughness
             if (oldToughShieldCd == 1 && data.toughnessShieldBreakCooldownTicks == 0) {
                 data.toughnessShieldDamageTaken = 0.0;
+                rt.toughnessShieldRegenTicks = 0;
                 dirty = true;
             }
 
@@ -115,6 +116,16 @@ public final class PetCombatTickHandler {
                     || data.toughnessShieldApplied + 0.01 < maxShield)) {
                 data.toughnessShieldBreakCooldownTicks = 0;
                 data.toughnessShieldDamageTaken = 0.0;
+                rt.toughnessShieldRegenTicks = 0;
+                dirty = true;
+            }
+
+            TraitMath.ToughnessShieldRegenResult regenRes = TraitMath.tickToughnessShieldRegen(
+                    config, maxShield, data.toughnessShieldDamageTaken,
+                    data.toughnessShieldBreakCooldownTicks, rt.toughnessShieldRegenTicks);
+            rt.toughnessShieldRegenTicks = regenRes.newRegenTicks();
+            if (regenRes.regenerated()) {
+                data.toughnessShieldDamageTaken = regenRes.newDamageTaken();
                 dirty = true;
             }
 
@@ -130,6 +141,8 @@ public final class PetCombatTickHandler {
                     dirty = true;
                 }
             }
+        } else {
+            rt.toughnessShieldRegenTicks = 0;
         }
 
         // 3. Nine-Linked Rings (nine_linked_rings) — only regenerates while equipped!

@@ -193,6 +193,13 @@ public final class TraitConfigManager {
             if (loaded.armor_to_toughness.out_of_combat_refill_seconds <= 0.0) {
                 loaded.armor_to_toughness.out_of_combat_refill_seconds = defaults.armor_to_toughness.out_of_combat_refill_seconds;
             }
+            if (loaded.armor_to_toughness.regen_interval_ticks <= 0) {
+                loaded.armor_to_toughness.regen_interval_ticks = defaults.armor_to_toughness.regen_interval_ticks;
+            }
+            if (loaded.armor_to_toughness.regen_amount < 0.0
+                    || !Double.isFinite(loaded.armor_to_toughness.regen_amount)) {
+                loaded.armor_to_toughness.regen_amount = defaults.armor_to_toughness.regen_amount;
+            }
         }
         if (loaded.nine_linked_rings == null) loaded.nine_linked_rings = defaults.nine_linked_rings;
         if (loaded.auto_defensive_counter == null) loaded.auto_defensive_counter = defaults.auto_defensive_counter;
